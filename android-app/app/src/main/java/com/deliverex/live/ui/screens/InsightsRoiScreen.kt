@@ -55,18 +55,18 @@ fun InsightsRoiScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Interactive Route Map
+        // 1. Delivery Route Overview
         item {
-            GlassCard(borderColor = pal.cyan.copy(alpha = 0.4f)) {
+            GlassCard(borderColor = pal.borderGlass) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("ROUTE MAP", color = pal.cyan, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Delivery Route Overview", color = pal.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     StatusPill(state.activeStore, pal.primary)
                 }
                 Spacer(Modifier.height(10.dp))
@@ -76,26 +76,26 @@ fun InsightsRoiScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("● Settled", color = pal.success, fontSize = 10.sp)
-                    Text("● Needs Approval", color = pal.warning, fontSize = 10.sp)
-                    Text("● Open Dispatch", color = pal.cyan, fontSize = 10.sp)
+                    Text("● Settled", color = pal.success, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("● Needs Approval", color = pal.warning, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text("● Open Dispatch", color = pal.cyan, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
 
         // 2. Monthly Savings Calculator
         item {
-            GlassCard(borderColor = pal.primary.copy(alpha = 0.45f)) {
+            GlassCard(borderColor = pal.borderGlass) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("MONTHLY SAVINGS CALCULATOR", color = pal.primary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                    StatusPill("${state.roi.roiMultiple}x ROI", pal.success)
+                    Text("Monthly Savings", color = pal.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    StatusPill("${state.roi.roiMultiple}x Savings", pal.success)
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("Daily Driver Calls: ${state.roi.dailyCalls}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("Daily Driver Calls: ${state.roi.dailyCalls}", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Slider(
                     value = state.roi.dailyCalls.toFloat(),
                     onValueChange = { onUpdateDailyCalls(it.roundToInt()) },
@@ -106,28 +106,28 @@ fun InsightsRoiScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Manual Desk Cost", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                        Text("Manual Desk Cost", color = pal.textMuted, fontSize = 10.sp)
                         Text("₹30.00 / call", color = pal.danger, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Column {
-                        Text("Raju Bhai AI", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                        Text("₹2.20 / call", color = pal.cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Raju Bhai AI", color = pal.textMuted, fontSize = 10.sp)
+                        Text("₹2.20 / call", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("Monthly Savings", color = Color(0xFF94A3B8), fontSize = 10.sp)
-                        Text(formatInrLong(state.roi.monthlySavingsInr), color = pal.success, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        Text("Monthly Savings", color = pal.textMuted, fontSize = 10.sp)
+                        Text(formatInrLong(state.roi.monthlySavingsInr), color = pal.success, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                     }
                 }
             }
         }
 
-        // 3. Route Alerts
+        // 3. Important Alerts
         item {
             Text(
-                "ROUTE ALERTS",
-                color = pal.secondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.ExtraBold
+                "Important Alerts",
+                color = pal.textPrimary,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
             )
         }
         items(state.erpState.insights, key = { "${it.insightId}_${it.title}" }) { ins ->
@@ -142,13 +142,13 @@ fun InsightsRoiScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(ins.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    StatusPill(ins.severity, sevColor)
+                    Text(ins.title, color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    StatusPill(ins.severity.lowercase().replaceFirstChar { it.uppercase() }, sevColor)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(ins.detail, color = Color(0xFFCBD5E1), fontSize = 12.sp, lineHeight = 16.sp)
+                Text(ins.detail, color = pal.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("${ins.route} • ${ins.category}", color = Color(0xFF94A3B8), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text(ins.route, color = pal.textMuted, fontSize = 11.sp)
             }
         }
 
@@ -162,45 +162,22 @@ fun InsightsRoiScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "🔒 Protected Records (Tamper-Proof)",
-                            color = pal.cyan,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            "🔒 Backup & Security",
+                            color = pal.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         StatusPill(
-                            text = if (audit.chainVerified) "All ${audit.totalCount} Verified" else "Check Needed",
+                            text = if (audit.chainVerified) "${audit.totalCount} Verified" else "Check Needed",
                             color = if (audit.chainVerified) pal.success else pal.danger
                         )
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "All ${audit.totalCount} records verified & safely backed up (${(state.health.storageMode.ifBlank { audit.storageBackend }).uppercase()}).",
-                        color = Color(0xFFE2E8F0),
+                        "All ${audit.totalCount} business records are verified and securely backed up.",
+                        color = pal.textSecondary,
                         fontSize = 12.sp
                     )
-                    if (state.showDemoControls) {
-                        Spacer(Modifier.height(8.dp))
-                        audit.latest.take(4).forEach { entry ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0x550B1220),
-                                border = BorderStroke(1.dp, pal.borderGlass),
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("${entry.auditId} • ${entry.action}", color = pal.cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                                        Text(entry.role, color = pal.success, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                                    }
-                                    Text(entry.summary, color = Color(0xFFE2E8F0), fontSize = 11.sp)
-                                    Text("Actor: ${entry.actor} • ${entry.integrityHash.take(14)}...", color = Color(0xFF94A3B8), fontSize = 9.sp, fontFamily = FontFamily.Monospace)
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -208,38 +185,13 @@ fun InsightsRoiScreen(
         // 5. App Connection & Controls
         item {
             GlassCard {
-                Text("APP CONNECTION & SERVER", color = pal.cyan, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                Text("App & Connection", color = pal.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (state.backendConnected) {
-                        "Connected to Cloud Server (${state.health.authMode})"
-                    } else {
-                        "Offline Practice Mode (${state.baseUrl})"
-                    },
-                    color = Color(0xFFE2E8F0),
+                    text = if (state.backendConnected) "Connected to Cloud Server" else "Offline Practice Mode",
+                    color = pal.textSecondary,
                     fontSize = 12.sp
                 )
-                state.goLiveCheck?.let { gl ->
-                    Spacer(Modifier.height(8.dp))
-                    gl.checks.forEach { chk ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0x550B1220),
-                            border = BorderStroke(1.dp, if (chk.ok) pal.success.copy(alpha = 0.35f) else pal.warning.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(chk.label, color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                                StatusPill(if (chk.ok) "PASS" else "WARN", if (chk.ok) pal.success else pal.warning)
-                            }
-                        }
-                    }
-                }
-
                 Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -250,14 +202,14 @@ fun InsightsRoiScreen(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text(if (state.checkingUpdate) "Checking..." else "🔄 Check Update", color = pal.cyan, fontSize = 12.sp)
+                        Text(if (state.checkingUpdate) "Checking..." else "Check Update", color = pal.primary, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = onTestNotification,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("🔔 Test Sound", color = pal.primary, fontSize = 12.sp)
+                        Text("Test Sound", color = pal.textPrimary, fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -268,12 +220,12 @@ fun InsightsRoiScreen(
                     Button(
                         onClick = onOpenSettings,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary, contentColor = Color(0xFF070B14)),
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary, contentColor = pal.onPrimary),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Default.Settings, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Server & Privacy", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("Themes & Settings", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = onResetDemo,
@@ -282,14 +234,14 @@ fun InsightsRoiScreen(
                     ) {
                         Icon(Icons.Default.RestartAlt, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Reset Demo", fontSize = 12.sp)
+                        Text("Reset Demo", color = pal.textPrimary, fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Raju Bhai v${com.deliverex.live.BuildConfig.VERSION_NAME} • Auto-Update Notifications Enabled",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 10.sp
+                    "Raju Bhai v${com.deliverex.live.BuildConfig.VERSION_NAME}",
+                    color = pal.textMuted,
+                    fontSize = 11.sp
                 )
             }
         }
@@ -305,7 +257,7 @@ private fun RouteRadarCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val gridPaintColor = Color.White.copy(alpha = 0.08f)
+        val gridPaintColor = pal.borderGlass
 
         for (i in 1..3) {
             drawLine(gridPaintColor, Offset(0f, h * i / 4f), Offset(w, h * i / 4f), strokeWidth = 1f)

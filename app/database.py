@@ -1,6 +1,8 @@
 import hashlib
+import difflib
 import json
 import os
+import re
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -8,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.security import compute_audit_hash, verify_audit_chain
-from app.storage_gcp import FirestoreStore, get_gcs_bucket_name, is_firestore_enabled, upload_proof_to_gcs
+from app.storage_gcp import FirestoreStore, get_gcs_bucket_name, is_firestore_enabled, upload_media_to_gcs, upload_proof_to_gcs
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -641,8 +643,8 @@ def add_whatsapp_message(
     now = _now_iso()
     stored_media = media_data_url
     meta = dict(metadata or {})
-    if media_data_url and media_data_url.startswith("data:image/"):
-        stored_media, gcs_uri = upload_proof_to_gcs(media_data_url, "WA_MEDIA")
+    if media_data_url and media_data_url.startswith("data:"):
+        stored_media, gcs_uri = upload_media_to_gcs(media_data_url, "WA_MEDIA")
         if gcs_uri:
             meta["gcs_uri"] = gcs_uri
     meta_json = json.dumps(meta) if meta else None
@@ -667,6 +669,77 @@ def add_whatsapp_message(
         "media_data_url": stored_media,
         "metadata": meta,
     }
+
+
+def update_whatsapp_message(
+    msg_id: str,
+    *,
+    body: Optional[str] = None,
+    metadata_updates: Optional[Dict[str, Any]] = None,
+    clear_media: bool = False,
+) -> Optional[Dict[str, Any]]:
+    fs = _get_firestore_store()
+    if fs is not None:
+        return fs.update_whatsapp_message(
+            msg_id,
+            body=body,
+            metadata_updates=metadata_updates,
+            clear_media=clear_media,
+        )
+
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM whatsapp_messages WHERE msg_id = ?", (msg_id,)).fetchone()
+    if not row:
+        conn.close()
+        return None
+    item = dict(row)
+    try:
+        meta = json.loads(item.get("metadata_json") or "{}")
+    except Exception:
+        meta = {}
+    if metadata_updates:
+        meta.update(metadata_updates)
+    new_body = body if body is not None else item["body"]
+    new_media = None if clear_media else item.get("media_data_url")
+    conn.execute(
+        "UPDATE whatsapp_messages SET body = ?, media_data_url = ?, metadata_json = ? WHERE msg_id = ?",
+        (new_body, new_media, json.dumps(meta), msg_id),
+    )
+    conn.commit()
+    conn.close()
+    return {
+        "msg_id": msg_id,
+        "created_at": item["created_at"],
+        "sender": item["sender"],
+        "driver_name": item["driver_name"],
+        "msg_type": item["msg_type"],
+        "body": new_body,
+        "media_data_url": new_media,
+        "metadata": meta,
+    }
+
+
+def consume_whatsapp_message(msg_id: str, viewer: str = "Recipient") -> Optional[Dict[str, Any]]:
+    """Marks a Snapchat-style View-Once message as opened & wipes its sensitive payload."""
+    res = update_whatsapp_message(
+        msg_id,
+        body=f"👻 Opened by {viewer} & Vanished (Snap Shield)",
+        metadata_updates={
+            "expired": True,
+            "viewed_by": viewer,
+            "viewed_at": _now_iso(),
+        },
+        clear_media=True,
+    )
+    if res:
+        append_audit_log(
+            actor=viewer,
+            role="SYSTEM",
+            action="SNAP_MESSAGE_CONSUMED",
+            target_id=msg_id,
+            summary=f"View-Once secure message {msg_id} viewed by {viewer} and permanently cleared",
+        )
+    return res
 
 
 def get_whatsapp_session(session_id: str = "default") -> Dict[str, Any]:
@@ -788,15 +861,30 @@ def get_full_state() -> Dict[str, Any]:
         "SELECT * FROM (SELECT rowid AS seq, * FROM whatsapp_messages ORDER BY rowid DESC LIMIT 60) ORDER BY seq ASC"
     ).fetchall()
     whatsapp_messages = []
+    now_ts = datetime.now(timezone.utc).timestamp()
+    expired_updates = []
     for r in wa_rows:
         item = dict(r)
         raw_meta = item.pop("metadata_json", None)
         item.pop("seq", None)
         try:
-            item["metadata"] = json.loads(raw_meta) if raw_meta else {}
+            meta = json.loads(raw_meta) if raw_meta else {}
         except Exception:
-            item["metadata"] = {}
+            meta = {}
+        exp_ts = meta.get("expires_at_ts")
+        if exp_ts and float(exp_ts) <= now_ts and not meta.get("expired"):
+            meta["expired"] = True
+            item["body"] = "👻 Auto-Cleared (Snapchat Disappearing Timer Expired)"
+            item["media_data_url"] = None
+            expired_updates.append((item["body"], json.dumps(meta), item["msg_id"]))
+        item["metadata"] = meta
         whatsapp_messages.append(item)
+    if expired_updates:
+        cur.executemany(
+            "UPDATE whatsapp_messages SET body = ?, media_data_url = NULL, metadata_json = ? WHERE msg_id = ?",
+            expired_updates,
+        )
+        conn.commit()
 
     audit_rows = [dict(r) for r in cur.execute("SELECT * FROM audit_logs ORDER BY seq ASC").fetchall()]
     chain_ok = verify_audit_chain(audit_rows)
@@ -846,21 +934,89 @@ def get_all_ledger_entries() -> List[Dict[str, Any]]:
     return rows
 
 
-def find_customer(query: str) -> Optional[Dict[str, Any]]:
+_CUSTOMER_STOP_WORDS = {
+    "store", "stores", "shop", "shops", "hardware", "trader", "traders",
+    "builder", "builders", "cement", "market", "bazaar", "bazar", "wholesale",
+    "main", "road", "local", "enterprise", "enterprises", "agency", "agencies",
+    "india", "shri", "sri", "new", "old", "the", "and", "for", "from", "with",
+    "delivery", "delivered", "deliver", "bags", "bag", "cash", "balance",
+    "invoice", "due", "paid", "rupees", "discount", "damaged", "torn",
+    "kitna", "hai", "mein", "par", "liye", "wala", "dokan", "dukan",
+}
+
+
+def _clean_tokens(text: str) -> List[str]:
+    return [t for t in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(t) >= 2]
+
+
+def match_customer_from_rows(rows: List[Dict[str, Any]], query: str) -> Optional[Dict[str, Any]]:
+    q = (query or "").strip().lower()
+    if not q or not rows:
+        return None
+
+    # 1. Exact ID, invoice ID, or exact shop name match
+    for r in rows:
+        cid = str(r.get("customer_id") or "").strip().lower()
+        inv = str(r.get("pending_invoice_id") or "").strip().lower()
+        name = str(r.get("name") or "").strip().lower()
+        if q in {cid, inv, name} or (cid and cid in q) or (inv and inv in q):
+            return r
+
+    # 2. Direct full-name or alias containment (check both directions, preferring longer names first)
+    sorted_rows = sorted(rows, key=lambda x: len(str(x.get("name") or "")), reverse=True)
+    for r in sorted_rows:
+        name = str(r.get("name") or "").strip().lower()
+        aliases = [a.strip().lower() for a in str(r.get("aliases") or "").split(",") if a.strip()]
+        if name and (name in q or (len(q) >= 4 and q in name)):
+            return r
+        for al in aliases:
+            if len(al) >= 4 and (al in q or (len(q) >= 4 and q in al)):
+                return r
+
+    # 3. Distinctive token exact + fuzzy phonetic scoring (e.g. "Arvind Stores" -> "Aravind Stores")
+    q_tokens = [t for t in _clean_tokens(q) if len(t) >= 3 and t not in _CUSTOMER_STOP_WORDS]
+    if not q_tokens:
+        return None
+
+    best_row: Optional[Dict[str, Any]] = None
+    best_score = 0.0
+    for r in rows:
+        name_and_aliases = f"{r.get('name', '')} {r.get('aliases', '')} {r.get('location', '')}"
+        r_tokens = [t for t in _clean_tokens(name_and_aliases) if len(t) >= 3 and t not in _CUSTOMER_STOP_WORDS]
+        if not r_tokens:
+            continue
+        score = 0.0
+        for qt in q_tokens:
+            tok_best = 0.0
+            for rt in r_tokens:
+                if qt == rt:
+                    tok_best = max(tok_best, 1.0)
+                elif len(qt) >= 4 and (qt in rt or rt in qt):
+                    tok_best = max(tok_best, 0.92)
+                elif len(qt) >= 4 and len(rt) >= 4:
+                    ratio = difflib.SequenceMatcher(None, qt, rt).ratio()
+                    if ratio >= 0.78:
+                        tok_best = max(tok_best, ratio)
+            score += tok_best
+        if score > best_score:
+            best_score = score
+            best_row = r
+
+    return best_row if best_score >= 0.78 else None
+
+
+def list_all_customers() -> List[Dict[str, Any]]:
     fs = _get_firestore_store()
     if fs is not None:
-        return fs.find_customer(query)
-
-    q = (query or "").strip().lower()
+        return fs.list_customers()
     conn = get_conn()
-    rows = conn.execute("SELECT * FROM customers").fetchall()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM customers ORDER BY customer_id").fetchall()]
     conn.close()
-    for row in rows:
-        r = dict(row)
-        haystack = f"{r['customer_id']} {r['name']} {r['aliases']} {r['location']}".lower()
-        if q in haystack or any(tok in haystack for tok in q.split() if len(tok) >= 4):
-            return r
-    return None
+    return rows
+
+
+def find_customer(query: str) -> Optional[Dict[str, Any]]:
+    return match_customer_from_rows(list_all_customers(), query)
 
 
 def db_attach_visual_proof(
@@ -1095,7 +1251,14 @@ def db_record_delivery(
             conn.close()
             return cached
 
-    needs_approval = discount > 200 or damaged > 0
+    try:
+        from app.commercial import get_discount_auto_limit
+
+        discount_limit = get_discount_auto_limit()
+    except Exception:
+        discount_limit = 200
+
+    needs_approval = discount > discount_limit or damaged > 0
     now = _now_iso()
     entry_id = _short_id("TALLY")
     tally_status = "PARTIAL_PENDING_APPROVAL" if needs_approval else "SYNCED_TALLY"
@@ -1167,8 +1330,8 @@ def db_record_delivery(
     if needs_approval:
         reasons = []
         policy_refs = []
-        if discount > 200:
-            reasons.append(f"Special discount of Rs {discount} exceeds driver auto-limit of Rs 200")
+        if discount > discount_limit:
+            reasons.append(f"Special discount of Rs {discount} exceeds driver auto-limit of Rs {discount_limit}")
             policy_refs.append("SOP-4.2")
         effective_damaged = max(damaged, already_quarantined)
         if effective_damaged > 0:
@@ -1179,8 +1342,8 @@ def db_record_delivery(
         summary = f"{cust['name']} ({cust['pending_invoice_id']}): " + "; ".join(reasons)
         exc_type = (
             "DISCOUNT_AND_DAMAGE"
-            if (discount > 200 and effective_damaged > 0)
-            else ("SPECIAL_DISCOUNT" if discount > 200 else "DAMAGED_GOODS")
+            if (discount > discount_limit and effective_damaged > 0)
+            else ("SPECIAL_DISCOUNT" if discount > discount_limit else "DAMAGED_GOODS")
         )
 
         if unlinked_apr:

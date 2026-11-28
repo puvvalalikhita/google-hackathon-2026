@@ -1,6 +1,6 @@
 from typing import Any, Dict, List
 
-COMPANY_POLICIES: List[Dict[str, Any]] = [
+DEFAULT_COMPANY_POLICIES: List[Dict[str, Any]] = [
     {
         "id": "SOP-4.2",
         "title": "Spot Discount & Settlement Authority",
@@ -53,13 +53,28 @@ COMPANY_POLICIES: List[Dict[str, Any]] = [
 ]
 
 
-def lookup_policies(query: str) -> List[Dict[str, Any]]:
+COMPANY_POLICIES: List[Dict[str, Any]] = DEFAULT_COMPANY_POLICIES
+
+
+def get_active_policies(tenant_id: str = "default") -> List[Dict[str, Any]]:
+    try:
+        from app.commercial import get_tenant_policies
+
+        rows = get_tenant_policies(tenant_id)
+        if rows:
+            return rows
+    except Exception:
+        pass
+    return DEFAULT_COMPANY_POLICIES
+
+
+def lookup_policies(query: str, tenant_id: str = "default") -> List[Dict[str, Any]]:
     q = (query or "").lower()
+    active = get_active_policies(tenant_id)
     matched = []
-    for p in COMPANY_POLICIES:
-        if any(k in q for k in p["keywords"]) or p["category"] in q or p["id"].lower() in q:
+    for p in active:
+        if any(k in q for k in p.get("keywords", [])) or p.get("category", "") in q or p.get("id", "").lower() in q:
             matched.append(p)
     if not matched:
-        # Return core discount + damage policies as default grounding
-        return COMPANY_POLICIES[:2]
+        return active[:2]
     return matched

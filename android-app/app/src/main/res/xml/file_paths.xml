@@ -9,4 +9,7 @@
     <cache-path
         name="exported_files"
         path="exports/" />
+    <cache-path
+        name="cache_root"
+        path="." />
 </paths>

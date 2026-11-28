@@ -16,16 +16,41 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.database import (
+    add_whatsapp_message,
     append_audit_log,
     check_db_health,
+    consume_whatsapp_message,
     get_all_ledger_entries,
     get_audit_logs,
     get_full_state,
     get_storage_mode,
     init_db,
 )
+from app.commercial import (
+    authenticate_user_pin,
+    build_eod_reconciliation_csv,
+    compute_eod_reconciliation,
+    confirm_upi_payment,
+    create_upi_payment_request,
+    ensure_commercial_tables,
+    get_tenant_policies,
+    get_tenant_settings,
+    get_usage_summary,
+    import_customers_csv,
+    list_tenant_users,
+    list_tenants,
+    push_vouchers_to_tally_http,
+    record_usage_metric,
+    register_tenant,
+    update_tenant_settings,
+    upsert_customer_record,
+    upsert_sku_record,
+    upsert_tenant_policy,
+    upsert_tenant_user,
+)
 from app.gemini_live import ACTIVE_SESSIONS, LiveBridgeSession
-from app.policies import COMPANY_POLICIES
+from app.pdf_receipt import build_gst_receipt_pdf, build_ledger_statement_pdf
+from app.policies import COMPANY_POLICIES, get_active_policies
 from app.security import (
     extract_bearer,
     get_owner_pin,
@@ -40,6 +65,8 @@ from app.tally_export import build_ledger_csv, build_tally_prime_xml
 from app.tools import decide_approval, execute_tool, set_latest_visual_proof
 from app.tts import GREETING_TEXT, prewarm_common_tts, synthesize_speech_b64
 from app.whatsapp import process_whatsapp_voice_note, send_meta_whatsapp_message
+from app.whatsapp_workflow import transcribe_audio_note
+from app.voip_call import VOIP_CALLS
 from app.workflows import (
     evaluate_go_live_readiness,
     is_vertex_configured,
@@ -55,6 +82,7 @@ load_dotenv(BASE_DIR / ".env")
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db(force_reset=False)
+    ensure_commercial_tables(force_reseed=False)
     asyncio.create_task(prewarm_common_tts())
     yield
 
@@ -76,9 +104,19 @@ app.add_middleware(
 )
 
 init_db(force_reset=False)
+ensure_commercial_tables(force_reseed=False)
 
 STATIC_DIR = BASE_DIR / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/sw.js")
+async def service_worker_root():
+    return FileResponse(
+        STATIC_DIR / "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
 
 
 class ApprovalDecisionBody(BaseModel):
@@ -114,6 +152,18 @@ class WhatsAppChatBody(BaseModel):
     driver_name: str = "Raju Kumar"
     image_data_url: Optional[str] = None
     active_store: Optional[str] = None
+    view_once: bool = False
+    disappear_sec: int = 0
+
+
+class ConsumeMessageBody(BaseModel):
+    viewer: str = "Recipient"
+
+
+class SecurityEventBody(BaseModel):
+    actor: str = "User"
+    event_type: str = "SNAP_SHIELD_ACTIVE"
+    detail: str = "Screenshot protection active in Secure Ops Chat"
 
 
 class OwnerLoginBody(BaseModel):
@@ -127,6 +177,133 @@ async def root():
         STATIC_DIR / "index.html",
         headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
+
+
+@app.get("/api/map-embed")
+async def api_map_embed(
+    name: str = Query(default="Delivery Shop"),
+    location: str = Query(default=""),
+    lat: Optional[float] = Query(default=None),
+    lng: Optional[float] = Query(default=None),
+):
+    """Serves a fast, interactive Google-Maps-tile WebView map pinned to the exact shop location."""
+    import html as _html
+    import urllib.parse as _up
+    import urllib.request as _ur
+
+    resolved_lat = lat
+    resolved_lng = lng
+    loc_low = f"{name} {location}".lower()
+
+    # Fast built-in Indian market / city coordinates cache + live Nominatim geocode
+    _KNOWN_PLACES = {
+        "marripalem": (17.7445, 83.2506),
+        "visakhapatnam": (17.6868, 83.2185),
+        "vizag": (17.6868, 83.2185),
+        "chandni chowk": (28.6506, 77.2303),
+        "sadar bazar": (28.6590, 77.2116),
+        "old delhi": (28.6562, 77.2300),
+        "t. nagar": (13.0418, 80.2341),
+        "chennai": (13.0827, 80.2707),
+        "begum bazar": (17.3753, 78.4711),
+        "hyderabad": (17.3850, 78.4867),
+        "bengaluru": (12.9716, 77.5946),
+        "bangalore": (12.9716, 77.5946),
+        "mumbai": (19.0760, 72.8777),
+        "pune": (18.5204, 73.8567),
+        "kolkata": (22.5726, 88.3639),
+        "ahmedabad": (23.0225, 72.5714),
+        "jaipur": (26.9124, 75.7873),
+    }
+
+    if resolved_lat is None or resolved_lng is None:
+        # Try fast Nominatim geocode for arbitrary user-entered addresses
+        q_str = (location or name or "").strip()
+        if q_str and q_str.lower() not in {"local wholesale market", "wholesale market", "main market"}:
+            try:
+                geo_url = f"https://nominatim.openstreetmap.org/search?format=json&limit=1&q={_up.quote_plus(q_str + ', India')}"
+                req = _ur.Request(geo_url, headers={"User-Agent": "RajuBhaiOpsApp/2.4"})
+                with _ur.urlopen(req, timeout=2.5) as resp:
+                    items = json.loads(resp.read().decode("utf-8"))
+                    if items:
+                        resolved_lat = float(items[0]["lat"])
+                        resolved_lng = float(items[0]["lon"])
+            except Exception:
+                pass
+
+    if resolved_lat is None or resolved_lng is None:
+        for key, (klat, klng) in _KNOWN_PLACES.items():
+            if key in loc_low:
+                resolved_lat, resolved_lng = klat, klng
+                break
+
+    if resolved_lat is None or resolved_lng is None:
+        resolved_lat, resolved_lng = 28.6562, 77.2300  # Default India wholesale hub
+
+    safe_name = _html.escape((name or "Delivery Shop").strip())
+    safe_loc = _html.escape((location or "").strip())
+    popup_js = json.dumps(f"<b>{safe_name}</b>" + (f"<br><span style='color:#475569;font-size:11px'>{safe_loc}</span>" if safe_loc else ""))
+
+    page_html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  html, body, #map {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #e8eef5; font-family: -apple-system, Roboto, sans-serif; }}
+  .shop-badge {{
+    position: fixed; top: 8px; left: 8px; right: 56px; z-index: 1000;
+    background: rgba(255,255,255,0.95); color: #0f172a; border-radius: 10px;
+    padding: 6px 10px; font-size: 12px; font-weight: 700;
+    box-shadow: 0 2px 8px rgba(15,23,42,0.18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }}
+  .layer-btn {{
+    position: fixed; bottom: 10px; left: 10px; z-index: 1000;
+    background: rgba(255,255,255,0.95); color: #1e293b; border: 1px solid #cbd5e1;
+    border-radius: 8px; padding: 5px 10px; font-size: 11px; font-weight: 700;
+    box-shadow: 0 2px 6px rgba(15,23,42,0.15); cursor: pointer;
+  }}
+</style>
+</head>
+<body>
+<div class="shop-badge">📍 {safe_name}{(" • " + safe_loc) if safe_loc else ""}</div>
+<button id="layerBtn" class="layer-btn" onclick="toggleLayer()">🛰️ Satellite</button>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  var lat = {resolved_lat};
+  var lng = {resolved_lng};
+  var map = L.map('map', {{ zoomControl: true, attributionControl: false }}).setView([lat, lng], 15);
+  var streets = L.tileLayer('https://mt{{s}}.google.com/vt/lyrs=m&x={{x}}&y={{y}}&z={{z}}', {{
+    maxZoom: 20, subdomains: ['0','1','2','3']
+  }}).addTo(map);
+  var satellite = L.tileLayer('https://mt{{s}}.google.com/vt/lyrs=y&x={{x}}&y={{y}}&z={{z}}', {{
+    maxZoom: 20, subdomains: ['0','1','2','3']
+  }});
+  var isSat = false;
+  function toggleLayer() {{
+    if (isSat) {{
+      map.removeLayer(satellite); streets.addTo(map);
+      document.getElementById('layerBtn').textContent = '🛰️ Satellite';
+    }} else {{
+      map.removeLayer(streets); satellite.addTo(map);
+      document.getElementById('layerBtn').textContent = '🗺️ Streets';
+    }}
+    isSat = !isSat;
+  }}
+  var redPin = L.divIcon({{
+    className: '',
+    html: '<div style="width:22px;height:22px;background:#ef4444;border:3px solid #ffffff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 3px 8px rgba(0,0,0,0.4);"></div>',
+    iconSize: [22, 22],
+    iconAnchor: [11, 22],
+    popupAnchor: [0, -20]
+  }});
+  L.marker([lat, lng], {{ icon: redPin }}).addTo(map).bindPopup({popup_js}).openPopup();
+</script>
+</body>
+</html>"""
+    return Response(content=page_html, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/health")
@@ -158,15 +335,15 @@ async def api_app_version():
     ntfy = get_ntfy_config()
     return {
         "app_name": "Raju Bhai",
-        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "6")),
-        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "1.5.0").strip(),
+        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "12")),
+        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.1.0").strip(),
         "apk_url": os.getenv(
             "ANDROID_APK_URL",
-            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v1.5.0.apk",
+            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.1.0.apk",
         ).strip(),
         "release_notes": os.getenv(
             "ANDROID_RELEASE_NOTES",
-            "Replaced WhatsApp with open-source ntfy Ops Chat (github.com/binwiederhier/ntfy), 1-tap Ledger & Receipt push dispatch, and real-time push update notifications.",
+            "World-Class Material 3 Expressive UI: Daylight Light Mode default for outdoor sunlight clarity + 1-Tap Dark Mode toggle + 6 curated themes (Daylight Pro, WhatsApp Green, PhonePe Royal, Ocean Blue, Royal Gold, Saffron), tabular ₹ numbers & tactile haptic polish.",
         ).strip(),
         "force_update": os.getenv("ANDROID_FORCE_UPDATE", "false").strip().lower() in {"true", "1", "yes"},
         "ntfy_topic": ntfy["topic"],
@@ -234,13 +411,14 @@ async def api_audit_logs(
 @app.get("/api/ledger/export/tally.xml")
 async def api_export_tally_xml(owner: Dict[str, Any] = Depends(require_owner_session)):
     entries = get_all_ledger_entries()
-    xml_data = build_tally_prime_xml(entries)
+    tenant = get_tenant_settings()
+    xml_data = build_tally_prime_xml(entries, company_name=tenant.get("company_name", "DeliverEx Wholesale Pvt Ltd"))
     append_audit_log(
         actor=owner.get("sub", "Priya Sharma"),
         role="OWNER",
         action="LEDGER_EXPORTED",
         target_id="tally-xml",
-        summary=f"Exported {len(entries)} vouchers as TallyPrime XML",
+        summary=f"Exported {len(entries)} vouchers as TallyPrime XML ({tenant.get('company_name')})",
     )
     return Response(
         content=xml_data,
@@ -267,6 +445,356 @@ async def api_export_ledger_csv(owner: Dict[str, Any] = Depends(require_owner_se
     )
 
 
+@app.get("/api/ledger/export/ledger.pdf")
+async def api_export_ledger_pdf():
+    """Exports a clean, formatted human-readable Ledger Statement PDF with all deliveries, cash, discounts & party balances."""
+    from datetime import datetime, timezone
+
+    state = get_full_state()
+    entries = get_all_ledger_entries()
+    customers = state.get("customers") or []
+    tenant = get_tenant_settings()
+    stamp = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+    pdf_bytes = build_ledger_statement_pdf(entries, customers, tenant, generated_at=stamp)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=RajuBhai_Ledger_Statement.pdf"},
+    )
+
+
+# --- PHASE 1–3 COMMERCIAL SAAS, ONBOARDING, RECONCILIATION, TALLY PUSH, METERING, UPI & GST PDF ---
+class RoleLoginBody(BaseModel):
+    pin: str
+    role: Optional[str] = None
+    phone: Optional[str] = None
+    tenant_id: str = "default"
+
+
+class TenantSettingsBody(BaseModel):
+    company_name: Optional[str] = None
+    gstin: Optional[str] = None
+    upi_vpa: Optional[str] = None
+    city: Optional[str] = None
+    plan: Optional[str] = None
+    discount_auto_limit_inr: Optional[int] = None
+    cash_auto_limit_inr: Optional[int] = None
+    tally_host_url: Optional[str] = None
+    voice_idle_timeout_sec: Optional[int] = None
+    monthly_voice_quota_min: Optional[int] = None
+    business_type: Optional[str] = None
+    unit_label: Optional[str] = None
+    business_use_case: Optional[str] = None
+
+
+class RegisterTenantBody(BaseModel):
+    company_name: str
+    owner_name: str
+    owner_phone: str
+    owner_pin: str
+    gstin: str = ""
+    upi_vpa: str = ""
+    city: str = "India"
+    plan: str = "STARTER"
+
+
+class TenantUserBody(BaseModel):
+    name: str
+    phone: str
+    role: str = "DRIVER"
+    pin: str
+
+
+class PolicyUpsertBody(BaseModel):
+    id: Optional[str] = None
+    title: str
+    category: str = "custom"
+    keywords: Any = []
+    rule: str
+    auto_limit_inr: Optional[int] = None
+    escalation_owner: str = "Priya Sharma (Area Manager)"
+
+
+class CustomerUpsertBody(BaseModel):
+    customer_id: Optional[str] = None
+    name: str
+    aliases: Optional[str] = None
+    location: str = "Wholesale Market"
+    route: str = "Route-1"
+    phone: str = "+91-98000-00000"
+    pending_invoice_id: Optional[str] = None
+    invoice_amount: int = 12000
+    expected_bags: int = 20
+    sku_code: str = "SKU-CEM-50"
+    balance_due: Optional[int] = None
+    credit_limit: int = 50000
+    owner_contact: str = ""
+    products_notes: str = ""
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    maps_url: str = ""
+
+
+class CsvImportBody(BaseModel):
+    csv_text: str
+
+
+class SkuUpsertBody(BaseModel):
+    sku_code: str
+    item_name: str
+    warehouse_stock: int = 100
+    damaged_quarantine: int = 0
+    unit_price: int = 500
+
+
+class TallyPushBody(BaseModel):
+    tally_host_url: Optional[str] = None
+
+
+class UsageRecordBody(BaseModel):
+    actor: str = "Raju Kumar"
+    channel: str = "GEMINI_LIVE_VOICE"
+    duration_sec: int = 0
+    turns: int = 1
+    notes: str = ""
+
+
+class UpiLinkBody(BaseModel):
+    customer_id: str
+    amount_inr: Optional[int] = None
+
+
+class UpiConfirmBody(BaseModel):
+    payment_id: str
+    utr_ref: str = ""
+
+
+@app.post("/api/auth/role-login")
+async def api_auth_role_login(body: RoleLoginBody):
+    user = authenticate_user_pin(body.pin, role=body.role, phone=body.phone, tenant_id=body.tenant_id)
+    if not user and body.pin.strip() == get_owner_pin() and (body.role or "OWNER").upper() in {"OWNER", "MANAGER"}:
+        user = {
+            "user_id": "USR-ENV-OWNER",
+            "tenant_id": body.tenant_id,
+            "name": "Priya Sharma (Area Manager)",
+            "phone": "+91-98100-42420",
+            "role": (body.role or "OWNER").upper(),
+        }
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid PIN for selected role")
+    token = issue_token(actor=user["name"], role=user["role"])
+    append_audit_log(
+        actor=user["name"],
+        role=user["role"],
+        action="ROLE_LOGIN",
+        target_id=user["user_id"],
+        summary=f"{user['name']} signed in as {user['role']}",
+    )
+    return {"token": token, "user": user, "role": user["role"], "actor": user["name"], "expires_in": 86400}
+
+
+@app.get("/api/tenants")
+async def api_list_tenants(_owner: Dict[str, Any] = Depends(require_owner_session)):
+    return {"tenants": list_tenants(), "active_tenant": get_tenant_settings()}
+
+
+@app.post("/api/tenant/register")
+async def api_register_tenant(body: RegisterTenantBody):
+    if not body.company_name.strip() or not body.owner_name.strip() or len(body.owner_pin.strip()) < 4:
+        raise HTTPException(status_code=400, detail="company_name, owner_name, and >=4 digit owner_pin required")
+    return register_tenant(
+        body.company_name,
+        body.owner_name,
+        body.owner_phone,
+        body.owner_pin,
+        gstin=body.gstin,
+        upi_vpa=body.upi_vpa,
+        city=body.city,
+        plan=body.plan,
+    )
+
+
+@app.get("/api/tenant/settings")
+async def api_get_tenant_settings():
+    return {"tenant": get_tenant_settings(), "policies": get_tenant_policies(), "users": list_tenant_users()}
+
+
+@app.put("/api/tenant/settings")
+async def api_put_tenant_settings(body: TenantSettingsBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    updated = update_tenant_settings(body.model_dump(exclude_none=True), actor=owner.get("sub", "Owner"))
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    await ACTIVE_SESSIONS.notify_tenant_update(updated)
+    return {"tenant": updated, "policies": get_tenant_policies()}
+
+
+@app.get("/api/tenant/users")
+async def api_get_tenant_users(_owner: Dict[str, Any] = Depends(require_owner_session)):
+    return {"users": list_tenant_users()}
+
+
+@app.post("/api/tenant/users")
+async def api_add_tenant_user(body: TenantUserBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    try:
+        user = upsert_tenant_user(body.name, body.phone, body.role, body.pin, actor=owner.get("sub", "Owner"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"user": user, "users": list_tenant_users()}
+
+
+@app.get("/api/tenant/policies")
+async def api_get_tenant_policies():
+    return {"policies": get_tenant_policies()}
+
+
+@app.put("/api/tenant/policies")
+async def api_put_tenant_policy(body: PolicyUpsertBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    saved = upsert_tenant_policy(body.model_dump(), actor=owner.get("sub", "Owner"))
+    return {"policy": saved, "policies": get_tenant_policies()}
+
+
+@app.post("/api/onboarding/customers")
+async def api_onboard_customer(body: CustomerUpsertBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    try:
+        rec = upsert_customer_record(body.model_dump(), actor=owner.get("sub", "Owner"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    await ACTIVE_SESSIONS.notify_new_customer(rec)
+    return {"customer": rec, "state": get_full_state()}
+
+
+@app.post("/api/onboarding/customers/csv")
+async def api_onboard_customers_csv(body: CsvImportBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    if not body.csv_text or not body.csv_text.strip():
+        raise HTTPException(status_code=400, detail="csv_text is required")
+    res = import_customers_csv(body.csv_text, actor=owner.get("sub", "Owner"))
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    for rec in res.get("imported") or []:
+        await ACTIVE_SESSIONS.notify_new_customer(rec)
+    return {**res, "state": get_full_state()}
+
+
+@app.post("/api/onboarding/skus")
+async def api_onboard_sku(body: SkuUpsertBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    try:
+        rec = upsert_sku_record(body.model_dump(), actor=owner.get("sub", "Owner"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    return {"sku": rec, "state": get_full_state()}
+
+
+@app.get("/api/reconciliation/eod")
+async def api_eod_reconciliation(_owner: Dict[str, Any] = Depends(require_owner_session)):
+    return compute_eod_reconciliation()
+
+
+@app.get("/api/reconciliation/eod.csv")
+async def api_eod_reconciliation_csv(owner: Dict[str, Any] = Depends(require_owner_session)):
+    data = compute_eod_reconciliation()
+    csv_text = build_eod_reconciliation_csv(data)
+    append_audit_log(
+        actor=owner.get("sub", "Owner"),
+        role="OWNER",
+        action="EOD_RECONCILIATION_EXPORTED",
+        target_id="eod-csv",
+        summary=f"Exported EOD Cash Reconciliation (Cash Rs {data['summary']['cash_to_deposit_inr']:,})",
+    )
+    return Response(
+        content=csv_text,
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=deliverex_eod_reconciliation.csv"},
+    )
+
+
+@app.post("/api/tally/push")
+async def api_tally_push(body: TallyPushBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    tenant = get_tenant_settings()
+    entries = get_all_ledger_entries()
+    xml_data = build_tally_prime_xml(entries, company_name=tenant.get("company_name", "DeliverEx Wholesale Pvt Ltd"))
+    target_url = (body.tally_host_url or tenant.get("tally_host_url") or "http://127.0.0.1:9000").strip()
+    return await push_vouchers_to_tally_http(xml_data, target_url, actor=owner.get("sub", "Owner"), voucher_count=len(entries))
+
+
+@app.get("/api/usage/summary")
+async def api_usage_summary():
+    return get_usage_summary()
+
+
+@app.post("/api/usage/record")
+async def api_usage_record(body: UsageRecordBody):
+    rec = record_usage_metric(
+        actor=body.actor,
+        channel=body.channel,
+        duration_sec=body.duration_sec,
+        turns=body.turns,
+        notes=body.notes,
+    )
+    return {"recorded": rec, "summary": get_usage_summary()}
+
+
+@app.post("/api/payments/upi-link")
+async def api_create_upi_link(body: UpiLinkBody):
+    try:
+        return create_upi_payment_request(body.customer_id, amount_inr=body.amount_inr)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/payments/upi-confirm")
+async def api_confirm_upi(body: UpiConfirmBody, owner: Dict[str, Any] = Depends(require_owner_session)):
+    try:
+        res = confirm_upi_payment(body.payment_id, utr_ref=body.utr_ref, actor=owner.get("sub", "Owner"))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    return {**res, "state": get_full_state()}
+
+
+@app.get("/api/receipts/latest/pdf")
+async def api_latest_receipt_pdf():
+    state = get_full_state()
+    receipts = state.get("receipts") or []
+    if receipts:
+        rcpt = receipts[0]
+    else:
+        ledger = state.get("ledger") or []
+        e = ledger[0] if ledger else {}
+        rcpt = {
+            "receipt_id": f"RCPT-{e.get('entry_id', 'SAMPLE')}",
+            "created_at": e.get("timestamp", ""),
+            "driver_name": e.get("driver_name", "Raju Kumar"),
+            "customer_name": e.get("customer_name", "Bharat Traders"),
+            "invoice_id": e.get("invoice_id", "INV-8832"),
+            "delivered_qty": e.get("delivered_qty", 12),
+            "damaged_qty": e.get("damaged_qty", 0),
+            "cash_received": e.get("cash_received", 17400),
+            "discount_approved": e.get("discount_amount", 0),
+            "balance_remaining": 0,
+            "channel": e.get("channel", "GEMINI_LIVE_VOICE"),
+        }
+    pdf_bytes = build_gst_receipt_pdf(rcpt, get_tenant_settings())
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={rcpt['receipt_id']}.pdf"},
+    )
+
+
+@app.get("/api/receipts/{receipt_id}/pdf")
+async def api_receipt_pdf(receipt_id: str):
+    state = get_full_state()
+    rcpt = next((r for r in (state.get("receipts") or []) if r.get("receipt_id") == receipt_id), None)
+    if not rcpt:
+        raise HTTPException(status_code=404, detail=f"Receipt {receipt_id} not found")
+    pdf_bytes = build_gst_receipt_pdf(rcpt, get_tenant_settings())
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename={receipt_id}.pdf"},
+    )
+
+
 @app.get("/api/go-live-check")
 async def api_go_live_check():
     return evaluate_go_live_readiness()
@@ -274,7 +802,12 @@ async def api_go_live_check():
 
 @app.get("/api/state")
 async def api_state():
-    return {"state": get_full_state(), "policies": COMPANY_POLICIES}
+    return {
+        "state": get_full_state(),
+        "policies": get_active_policies(),
+        "tenant": get_tenant_settings(),
+        "usage": get_usage_summary(),
+    }
 
 
 class TtsBody(BaseModel):
@@ -488,6 +1021,8 @@ async def api_whatsapp_message(body: WhatsAppChatBody):
         driver_name=body.driver_name,
         image_data_url=body.image_data_url,
         active_store=body.active_store,
+        view_once=body.view_once,
+        disappear_sec=body.disappear_sec,
     )
     await ACTIVE_SESSIONS.broadcast_erp_state()
     return result
@@ -501,9 +1036,11 @@ async def api_whatsapp_voice_note(
     image_data_url: Optional[str] = Form(default=None),
     active_store: Optional[str] = Form(default=None),
     driver_name: str = Form(default="Raju Kumar"),
+    view_once: bool = Form(default=False),
+    disappear_sec: int = Form(default=0),
 ):
     audio_bytes = await file.read() if file else None
-    mime_type = (file.content_type or "audio/webm") if file else "audio/webm"
+    mime_type = (file.content_type or "audio/mp4") if file else "audio/mp4"
     image_bytes = await image.read() if image else None
     image_mime_type = (image.content_type or "image/jpeg") if image else "image/jpeg"
     result = await process_whatsapp_voice_note(
@@ -515,9 +1052,405 @@ async def api_whatsapp_voice_note(
         image_mime_type=image_mime_type,
         image_data_url=image_data_url,
         active_store=active_store,
+        view_once=view_once,
+        disappear_sec=disappear_sec,
     )
     await ACTIVE_SESSIONS.broadcast_erp_state()
     return result
+
+
+@app.post("/api/chat/manager-send")
+async def api_chat_manager_send(
+    text: Optional[str] = Form(default=None),
+    audio: Optional[UploadFile] = File(default=None),
+    document: Optional[UploadFile] = File(default=None),
+    attachment_preset: str = Form(default=""),
+    sender_name: str = Form(default="Priya Sharma (Owner)"),
+    view_once: bool = Form(default=False),
+    disappear_sec: int = Form(default=0),
+):
+    """Two-way Manager/Owner (Priya Ma'am) Ops Chat: send text, voice notes, GST Bills, Tally Ledgers, or any PDF/file."""
+    import base64 as _b64
+    import time as _time
+
+    clean_text = (text or "").strip()
+    preset = (attachment_preset or "").strip().lower()
+    msg_type = "text"
+    media_data_url: Optional[str] = None
+    body = clean_text
+    meta: Dict[str, Any] = {
+        "sender_label": sender_name,
+        "verified": True,
+        "channel_scope": "direct",
+    }
+    if view_once:
+        meta["view_once"] = True
+        meta["snap_protected"] = True
+    if disappear_sec and int(disappear_sec) > 0:
+        meta["disappear_sec"] = int(disappear_sec)
+        meta["expires_at_ts"] = _time.time() + int(disappear_sec)
+        meta["snap_protected"] = True
+
+    if audio is not None:
+        audio_bytes = await audio.read()
+        if audio_bytes:
+            audio_mime = (audio.content_type or "audio/mp4").split(";")[0].strip()
+            if audio_mime in {"audio/m4a", "audio/x-m4a", "application/octet-stream"}:
+                audio_mime = "audio/mp4"
+            msg_type = "audio"
+            media_data_url = f"data:{audio_mime};base64,{_b64.b64encode(audio_bytes).decode('ascii')}"
+            meta["mime_type"] = audio_mime
+            tr_info = await transcribe_audio_note(audio_bytes, audio_mime)
+            tr = tr_info.get("transcript", "")
+            eng = tr_info.get("english_note", "")
+            lang = tr_info.get("detected_language", "")
+            if tr:
+                meta["transcript"] = tr
+                meta["english_note"] = eng or tr
+                meta["detected_language"] = lang or "Voice"
+                body = f'🎤 "{tr}"' + (f"\n📝 {eng}" if eng and eng.lower() != tr.lower() else "")
+            else:
+                body = clean_text or "🎤 Voice message from Priya Ma'am (Tap ▶️ to play)"
+    elif document is not None:
+        doc_bytes = await document.read()
+        if doc_bytes:
+            doc_name = (document.filename or "Document.pdf").strip()
+            doc_mime = (document.content_type or "application/pdf").split(";")[0].strip()
+            msg_type = "image" if doc_mime.startswith("image/") else "document"
+            media_data_url = f"data:{doc_mime};base64,{_b64.b64encode(doc_bytes).decode('ascii')}"
+            meta["file_name"] = doc_name
+            meta["mime_type"] = doc_mime
+            meta["file_size_bytes"] = len(doc_bytes)
+            body = clean_text or f"📄 {doc_name} (Sent by {sender_name})"
+    elif preset == "gst_pdf":
+        tenant = get_tenant_settings()
+        state = get_full_state()
+        receipts = state.get("receipts") or []
+        ledger = state.get("ledger") or []
+        latest = receipts[0] if receipts else (ledger[0] if ledger else {})
+        receipt_dict = {
+            "receipt_id": str(latest.get("receipt_id") or latest.get("entry_id") or "RCPT-LIVE"),
+            "created_at": str(latest.get("created_at") or latest.get("timestamp") or ""),
+            "customer_name": str(latest.get("customer_name") or "Krishna Hardware"),
+            "invoice_id": str(latest.get("invoice_id") or "INV-8841"),
+            "driver_name": str(latest.get("driver_name") or "Raju Kumar"),
+            "delivered_qty": int(latest.get("delivered_qty") or 20),
+            "damaged_qty": int(latest.get("damaged_qty") or 0),
+            "cash_received": int(latest.get("cash_received") or 15000),
+            "discount_approved": int(latest.get("discount_approved") or latest.get("discount_amount") or 0),
+            "balance_remaining": int(latest.get("balance_remaining") or 0),
+            "channel": "PRIYA_OPS_CHAT",
+        }
+        pdf_bytes = build_gst_receipt_pdf(receipt_dict, tenant)
+        fname = f"GST_Bill_{latest.get('invoice_id', 'INV')}.pdf"
+        msg_type = "document"
+        media_data_url = f"data:application/pdf;base64,{_b64.b64encode(pdf_bytes).decode('ascii')}"
+        meta["file_name"] = fname
+        meta["mime_type"] = "application/pdf"
+        meta["file_size_bytes"] = len(pdf_bytes)
+        body = clean_text or f"🧾 Official GST Bill PDF attached ({fname}) — Tap to View/Download"
+    elif preset == "ledger_pdf":
+        from datetime import datetime, timezone
+
+        state = get_full_state()
+        entries = get_all_ledger_entries()
+        customers = state.get("customers") or []
+        tenant = get_tenant_settings()
+        stamp = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M")
+        pdf_bytes = build_ledger_statement_pdf(entries, customers, tenant, generated_at=stamp)
+        fname = "RajuBhai_Ledger_Statement.pdf"
+        msg_type = "document"
+        media_data_url = f"data:application/pdf;base64,{_b64.b64encode(pdf_bytes).decode('ascii')}"
+        meta["file_name"] = fname
+        meta["mime_type"] = "application/pdf"
+        meta["file_size_bytes"] = len(pdf_bytes)
+        body = clean_text or f"📄 Formatted Ledger Statement PDF ({len(entries)} deliveries & party balances) — Tap Open / Save"
+    elif preset == "tally_xml":
+        entries = get_all_ledger_entries()
+        tenant = get_tenant_settings()
+        xml_str = build_tally_prime_xml(entries, company_name=tenant.get("company_name", "DeliverEx Wholesale Pvt Ltd"))
+        xml_bytes = xml_str.encode("utf-8")
+        fname = "RajuBhai_Tally_Ledger.xml"
+        msg_type = "document"
+        media_data_url = f"data:application/xml;base64,{_b64.b64encode(xml_bytes).decode('ascii')}"
+        meta["file_name"] = fname
+        meta["mime_type"] = "application/xml"
+        meta["file_size_bytes"] = len(xml_bytes)
+        body = clean_text or f"📒 TallyPrime Ledger XML attached ({len(entries)} vouchers) — Tap to View/Download"
+    elif preset == "eod_csv":
+        reconcile = compute_eod_reconciliation()
+        csv_bytes = build_eod_reconciliation_csv(reconcile).encode("utf-8")
+        fname = "RajuBhai_EOD_Reconciliation.csv"
+        msg_type = "document"
+        media_data_url = f"data:text/csv;base64,{_b64.b64encode(csv_bytes).decode('ascii')}"
+        meta["file_name"] = fname
+        meta["mime_type"] = "text/csv"
+        meta["file_size_bytes"] = len(csv_bytes)
+        body = clean_text or f"📊 End-of-Day Cash Reconciliation CSV attached — Tap to View/Download"
+
+    if not body and not media_data_url:
+        raise HTTPException(status_code=400, detail="Provide text, audio, document, or attachment_preset")
+
+    msg = add_whatsapp_message(
+        sender="manager",
+        body=body,
+        msg_type=msg_type,
+        driver_name=sender_name,
+        media_data_url=media_data_url,
+        metadata=meta,
+    )
+    asyncio.create_task(
+        publish_ntfy_message(
+            title=f"👩‍💼 {sender_name}",
+            message=body[:240],
+            tags=["briefcase", "raju-ops-chat"],
+            priority="high",
+        )
+    )
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    return {"ok": True, "message": msg, "state": get_full_state()}
+
+
+@app.post("/api/chat/messages/{msg_id}/consume")
+async def api_chat_consume_message(msg_id: str, body: ConsumeMessageBody):
+    """Snapchat-style View-Once consumption: wipes sensitive message content & media once opened."""
+    res = consume_whatsapp_message(msg_id, viewer=body.viewer or "Recipient")
+    if not res:
+        raise HTTPException(status_code=404, detail="Message not found")
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    return {"ok": True, "message": res, "state": get_full_state()}
+
+
+@app.post("/api/chat/security-event")
+async def api_chat_security_event(body: SecurityEventBody):
+    """Logs a Snapchat-style security alert (e.g. Snap Shield enabled or screenshot attempt) in Ops Chat."""
+    append_audit_log(
+        actor=body.actor,
+        role="SYSTEM",
+        action=body.event_type,
+        target_id="secure-ops-chat",
+        summary=body.detail,
+    )
+    return {"ok": True}
+
+
+@app.post("/api/chat/direct-send")
+async def api_chat_direct_send(
+    sender_role: str = Form(default="DRIVER"),
+    sender_name: str = Form(default="Raju Kumar"),
+    text: Optional[str] = Form(default=None),
+    audio: Optional[UploadFile] = File(default=None),
+    document: Optional[UploadFile] = File(default=None),
+    attachment_preset: str = Form(default=""),
+    view_once: bool = Form(default=False),
+    disappear_sec: int = Form(default=0),
+):
+    """
+    Pure two-way Direct Messaging between Worker (DRIVER) and Owner/Manager (Priya Ma'am).
+    Tagged channel_scope='direct' so private Worker <-> AI Assistant chats NEVER leak into Priya's inbox,
+    and Direct messages NEVER trigger unwanted AI bot spam!
+    """
+    import base64 as _b64
+    import time as _time
+
+    role_up = (sender_role or "DRIVER").strip().upper()
+    is_mgr = role_up == "MANAGER"
+    sender_key = "manager" if is_mgr else "driver"
+    display_sender = (sender_name or ("Priya Sharma (Owner)" if is_mgr else "Raju Kumar")).strip()
+
+    if is_mgr and attachment_preset:
+        return await api_chat_manager_send(
+            text=text,
+            audio=audio,
+            document=document,
+            attachment_preset=attachment_preset,
+            sender_name=display_sender,
+            view_once=view_once,
+            disappear_sec=disappear_sec,
+        )
+
+    clean_text = (text or "").strip()
+    msg_type = "text"
+    media_data_url: Optional[str] = None
+    body = clean_text
+    meta: Dict[str, Any] = {
+        "sender_label": display_sender,
+        "verified": True,
+        "channel_scope": "direct",
+        "forwarded_to_owner": not is_mgr,
+    }
+    if view_once:
+        meta["view_once"] = True
+        meta["snap_protected"] = True
+    if disappear_sec and int(disappear_sec) > 0:
+        meta["disappear_sec"] = int(disappear_sec)
+        meta["expires_at_ts"] = _time.time() + int(disappear_sec)
+        meta["snap_protected"] = True
+
+    if audio is not None:
+        audio_bytes = await audio.read()
+        if audio_bytes:
+            audio_mime = (audio.content_type or "audio/mp4").split(";")[0].strip()
+            if audio_mime in {"audio/m4a", "audio/x-m4a", "application/octet-stream"}:
+                audio_mime = "audio/mp4"
+            msg_type = "audio"
+            media_data_url = f"data:{audio_mime};base64,{_b64.b64encode(audio_bytes).decode('ascii')}"
+            meta["mime_type"] = audio_mime
+            tr_info = await transcribe_audio_note(audio_bytes, audio_mime)
+            tr = tr_info.get("transcript", "")
+            eng = tr_info.get("english_note", "")
+            lang = tr_info.get("detected_language", "")
+            if tr:
+                meta["transcript"] = tr
+                meta["english_note"] = eng or tr
+                meta["detected_language"] = lang or "Voice"
+                body = f'🎤 "{tr}"' + (f"\n📝 {eng}" if eng and eng.lower() != tr.lower() else "")
+            else:
+                body = clean_text or f"🎤 Voice message from {display_sender} (Tap ▶️ to play)"
+    elif document is not None:
+        doc_bytes = await document.read()
+        if doc_bytes:
+            doc_name = (document.filename or "Attachment.pdf").strip()
+            doc_mime = (document.content_type or "application/pdf").split(";")[0].strip()
+            msg_type = "image" if doc_mime.startswith("image/") else "document"
+            media_data_url = f"data:{doc_mime};base64,{_b64.b64encode(doc_bytes).decode('ascii')}"
+            meta["file_name"] = doc_name
+            meta["mime_type"] = doc_mime
+            meta["file_size_bytes"] = len(doc_bytes)
+            body = clean_text or f"📄 {doc_name}"
+
+    if not body and not media_data_url:
+        raise HTTPException(status_code=400, detail="Message text, audio, or document required")
+
+    msg = add_whatsapp_message(
+        sender=sender_key,
+        body=body,
+        msg_type=msg_type,
+        driver_name=display_sender,
+        media_data_url=media_data_url,
+        metadata=meta,
+    )
+    target_label = "Worker" if is_mgr else "Priya Ma'am"
+    asyncio.create_task(
+        publish_ntfy_message(
+            title=f"💬 {display_sender} → {target_label}",
+            message=body[:240],
+            tags=["speech_balloon", "raju-direct-chat"],
+            priority="high",
+        )
+    )
+    await ACTIVE_SESSIONS.broadcast_erp_state()
+    return {"ok": True, "message": msg, "state": get_full_state()}
+
+
+# --- WHATSAPP-STYLE IN-APP TWO-WAY VOIP CALLING (WORKER <-> PRIYA MA'AM) ---
+class CallInitiateBody(BaseModel):
+    caller_role: str = "DRIVER"  # DRIVER | MANAGER
+    caller_name: str = "Raju Kumar"
+    callee_role: str = "MANAGER"
+    callee_name: str = "Priya Sharma"
+
+
+class CallAcceptBody(BaseModel):
+    acceptor_name: str = "Priya Sharma"
+
+
+class CallEndBody(BaseModel):
+    ended_by: str = "User"
+    reason: str = "ended"
+
+
+@app.get("/api/call/active")
+async def api_call_active():
+    return {"active_call": VOIP_CALLS.get_active_call()}
+
+
+@app.post("/api/call/initiate")
+async def api_call_initiate(body: CallInitiateBody):
+    call = await VOIP_CALLS.initiate_call(
+        caller_role=body.caller_role,
+        caller_name=body.caller_name,
+        callee_role=body.callee_role,
+        callee_name=body.callee_name,
+    )
+    asyncio.create_task(
+        publish_ntfy_message(
+            title=f"📞 Incoming Call: {call['caller_name']}",
+            message=f"{call['caller_name']} is calling you in Raju Bhai Ops Chat. Open the app to pick up!",
+            tags=["telephone_receiver", "raju-call"],
+            priority="urgent",
+        )
+    )
+    return {"ok": True, "call": call}
+
+
+@app.post("/api/call/{call_id}/accept")
+async def api_call_accept(call_id: str, body: CallAcceptBody):
+    call = await VOIP_CALLS.accept_call(call_id, acceptor_name=body.acceptor_name)
+    if not call:
+        raise HTTPException(status_code=404, detail="Call not found or already ended")
+    return {"ok": True, "call": call}
+
+
+@app.post("/api/call/{call_id}/end")
+async def api_call_end(call_id: str, body: CallEndBody):
+    call = await VOIP_CALLS.end_call(call_id, ended_by=body.ended_by, reason=body.reason)
+    if call:
+        dur = int(call.get("duration_sec") or 0)
+        mins, secs = divmod(dur, 60)
+        label = (
+            f"📞 In-App Voice Call ({mins:02d}:{secs:02d}) — {call['caller_name']} ↔ {call['callee_name']}"
+            if dur > 0
+            else f"📵 Missed / Declined Call — {call['caller_name']} → {call['callee_name']}"
+        )
+        add_whatsapp_message(
+            sender="manager" if call["caller_role"] == "MANAGER" else "driver",
+            body=label,
+            msg_type="text",
+            driver_name=call["caller_name"],
+            metadata={
+                "channel_scope": "direct",
+                "sender_label": call["caller_name"],
+                "call_id": call_id,
+                "call_duration_sec": dur,
+            },
+        )
+        await ACTIVE_SESSIONS.broadcast_erp_state()
+    return {"ok": True, "call": call}
+
+
+@app.websocket("/ws/p2p-call/{call_id}/{role}")
+async def ws_p2p_call(websocket: WebSocket, call_id: str, role: str):
+    """Real-time full-duplex 16kHz PCM audio relay between Worker (DRIVER) and Priya Ma'am (MANAGER)."""
+    await websocket.accept()
+    role_key = (role or "DRIVER").upper()
+    await VOIP_CALLS.attach_ws(call_id, role_key, websocket)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            mtype = msg.get("type")
+            if mtype == "audio_chunk":
+                await VOIP_CALLS.relay_to_peer(
+                    call_id,
+                    role_key,
+                    {"type": "audio_chunk", "data": msg.get("data", ""), "from": role_key},
+                )
+            elif mtype == "ping":
+                await websocket.send_json({"type": "pong"})
+            elif mtype == "mute_state":
+                await VOIP_CALLS.relay_to_peer(
+                    call_id,
+                    role_key,
+                    {"type": "peer_muted", "muted": bool(msg.get("muted", False)), "from": role_key},
+                )
+    except Exception:
+        pass
+    finally:
+        await VOIP_CALLS.detach_ws(call_id, role_key)
 
 
 # --- Real Meta WhatsApp Cloud API Webhook Endpoints ---

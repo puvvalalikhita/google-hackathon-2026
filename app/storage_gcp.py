@@ -71,34 +71,60 @@ def _get_fs_client() -> Any:
     return _fs_client
 
 
+def upload_media_to_gcs(data_url: str, prefix: str = "MEDIA") -> Tuple[str, Optional[str]]:
+    """
+    Uploads any data:<mime>;base64,... asset (image, audio, pdf, xml, csv) to GCS when configured.
+    Returns (display_url_or_data_url, gcs_uri_or_None).
+    """
+    bucket_name = get_gcs_bucket_name()
+    if not bucket_name or storage is None or not (data_url or "").startswith("data:"):
+        return data_url, None
+
+    try:
+        header, b64_part = data_url.split(",", 1)
+        mime_match = re.match(r"data:([a-zA-Z0-9.+/-]+);base64", header)
+        mime = mime_match.group(1) if mime_match else "application/octet-stream"
+        ext_map = {
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/jpeg": "jpg",
+            "audio/mp4": "m4a",
+            "audio/m4a": "m4a",
+            "audio/aac": "aac",
+            "audio/webm": "webm",
+            "audio/ogg": "ogg",
+            "audio/mpeg": "mp3",
+            "audio/wav": "wav",
+            "application/pdf": "pdf",
+            "application/xml": "xml",
+            "text/xml": "xml",
+            "text/csv": "csv",
+        }
+        ext = ext_map.get(mime.lower(), "bin")
+        raw_bytes = base64.b64decode(b64_part)
+
+        safe_prefix = re.sub(r"[^A-Za-z0-9_-]", "", prefix or "MEDIA")
+        media_name = f"{safe_prefix}_{uuid.uuid4().hex[:10]}.{ext}"
+        blob_path = f"proofs/{media_name}"
+
+        client = _get_gcs_client()
+        bucket = client.bucket(bucket_name)
+        blob = bucket.blob(blob_path)
+        blob.upload_from_string(raw_bytes, content_type=mime)
+
+        return f"/api/proofs/{media_name}", f"gs://{bucket_name}/{blob_path}"
+    except Exception:
+        return data_url, None
+
+
 def upload_proof_to_gcs(data_url: str, customer_id: str) -> Tuple[str, Optional[str]]:
     """
     Uploads a data:image/...;base64,... proof image to the private GCS bucket when configured.
     Returns (display_url_or_data_url, gcs_uri_or_None).
     """
-    bucket_name = get_gcs_bucket_name()
-    if not bucket_name or storage is None or not data_url.startswith("data:image/"):
+    if not (data_url or "").startswith("data:image/"):
         return data_url, None
-
-    try:
-        header, b64_part = data_url.split(",", 1)
-        mime_match = re.match(r"data:(image/[a-zA-Z0-9.+-]+);base64", header)
-        mime = mime_match.group(1) if mime_match else "image/jpeg"
-        ext = "png" if "png" in mime else ("webp" if "webp" in mime else "jpg")
-        img_bytes = base64.b64decode(b64_part)
-
-        safe_cust = re.sub(r"[^A-Za-z0-9_-]", "", customer_id or "CUST")
-        proof_name = f"{safe_cust}_{uuid.uuid4().hex[:10]}.{ext}"
-        blob_path = f"proofs/{proof_name}"
-
-        client = _get_gcs_client()
-        bucket = client.bucket(bucket_name)
-        blob = bucket.blob(blob_path)
-        blob.upload_from_string(img_bytes, content_type=mime)
-
-        return f"/api/proofs/{proof_name}", f"gs://{bucket_name}/{blob_path}"
-    except Exception:
-        return data_url, None
+    return upload_media_to_gcs(data_url, customer_id or "CUST")
 
 
 def read_proof_from_gcs(proof_name: str) -> Optional[Tuple[bytes, str]]:
@@ -113,7 +139,27 @@ def read_proof_from_gcs(proof_name: str) -> Optional[Tuple[bytes, str]]:
         if not blob.exists():
             return None
         content = blob.download_as_bytes()
-        mime = blob.content_type or ("image/png" if proof_name.endswith(".png") else "image/jpeg")
+        default_mime = "application/octet-stream"
+        low = proof_name.lower()
+        if low.endswith(".png"):
+            default_mime = "image/png"
+        elif low.endswith(".jpg") or low.endswith(".jpeg"):
+            default_mime = "image/jpeg"
+        elif low.endswith(".m4a"):
+            default_mime = "audio/mp4"
+        elif low.endswith(".webm"):
+            default_mime = "audio/webm"
+        elif low.endswith(".mp3"):
+            default_mime = "audio/mpeg"
+        elif low.endswith(".ogg"):
+            default_mime = "audio/ogg"
+        elif low.endswith(".pdf"):
+            default_mime = "application/pdf"
+        elif low.endswith(".xml"):
+            default_mime = "application/xml"
+        elif low.endswith(".csv"):
+            default_mime = "text/csv"
+        mime = blob.content_type or default_mime
         return content, mime
     except Exception:
         return None
@@ -311,6 +357,21 @@ class FirestoreStore:
 
         wa_msgs = [d.to_dict() for d in self.db.collection("whatsapp_messages").stream()]
         wa_msgs.sort(key=lambda x: (x.get("seq_ts", 0), x.get("created_at", ""), x.get("msg_id", "")))
+        now_ts = datetime.now(timezone.utc).timestamp()
+        for wm in wa_msgs:
+            meta = wm.get("metadata") or {}
+            exp_ts = meta.get("expires_at_ts")
+            if exp_ts and float(exp_ts) <= now_ts and not meta.get("expired"):
+                meta["expired"] = True
+                wm["body"] = "👻 Auto-Cleared (Snapchat Disappearing Timer Expired)"
+                wm["media_data_url"] = None
+                wm["metadata"] = meta
+                try:
+                    self.db.collection("whatsapp_messages").document(wm["msg_id"]).update(
+                        {"body": wm["body"], "media_data_url": None, "metadata": meta}
+                    )
+                except Exception:
+                    pass
 
         audit_info = self.get_audit_logs(limit=15)
 
@@ -331,14 +392,15 @@ class FirestoreStore:
             },
         }
 
+    def list_customers(self) -> List[Dict[str, Any]]:
+        customers = [doc.to_dict() for doc in self.db.collection("customers").stream()]
+        customers.sort(key=lambda x: x.get("customer_id", ""))
+        return customers
+
     def find_customer(self, query: str) -> Optional[Dict[str, Any]]:
-        q = (query or "").strip().lower()
-        for doc in self.db.collection("customers").stream():
-            r = doc.to_dict()
-            haystack = f"{r['customer_id']} {r['name']} {r['aliases']} {r['location']}".lower()
-            if q in haystack or any(tok in haystack for tok in q.split() if len(tok) >= 4):
-                return r
-        return None
+        from app.database import match_customer_from_rows
+
+        return match_customer_from_rows(self.list_customers(), query)
 
     def add_whatsapp_message(
         self,
@@ -353,8 +415,8 @@ class FirestoreStore:
         now = _now_iso()
         stored_media = media_data_url
         gcs_uri = None
-        if media_data_url and media_data_url.startswith("data:image/"):
-            stored_media, gcs_uri = upload_proof_to_gcs(media_data_url, "WA_MEDIA")
+        if media_data_url and media_data_url.startswith("data:"):
+            stored_media, gcs_uri = upload_media_to_gcs(media_data_url, "WA_MEDIA")
         meta = dict(metadata or {})
         if gcs_uri:
             meta["gcs_uri"] = gcs_uri
@@ -370,6 +432,33 @@ class FirestoreStore:
             "metadata": meta,
         }
         self.db.collection("whatsapp_messages").document(msg_id).set(item)
+        return item
+
+    def update_whatsapp_message(
+        self,
+        msg_id: str,
+        *,
+        body: Optional[str] = None,
+        metadata_updates: Optional[Dict[str, Any]] = None,
+        clear_media: bool = False,
+    ) -> Optional[Dict[str, Any]]:
+        ref = self.db.collection("whatsapp_messages").document(msg_id)
+        snap = ref.get()
+        if not snap.exists:
+            return None
+        item = snap.to_dict() or {}
+        meta = dict(item.get("metadata") or {})
+        if metadata_updates:
+            meta.update(metadata_updates)
+        patch: Dict[str, Any] = {"metadata": meta}
+        if body is not None:
+            patch["body"] = body
+            item["body"] = body
+        if clear_media:
+            patch["media_data_url"] = None
+            item["media_data_url"] = None
+        item["metadata"] = meta
+        ref.update(patch)
         return item
 
     def get_whatsapp_session(self, session_id: str = "default") -> Dict[str, Any]:
@@ -1030,3 +1119,32 @@ class FirestoreStore:
             return apr, receipt_payload
 
         return _run(self.db.transaction())
+
+    def upsert_customer(self, customer_doc: Dict[str, Any]) -> Dict[str, Any]:
+        cid = str(customer_doc["customer_id"]).strip()
+        self.db.collection("customers").document(cid).set(customer_doc, merge=True)
+        return customer_doc
+
+    def get_tenant_settings(self, tenant_id: str = "default") -> Optional[Dict[str, Any]]:
+        snap = self.db.collection("tenants").document(tenant_id).get()
+        return snap.to_dict() if snap.exists else None
+
+    def upsert_tenant_settings(self, tenant_doc: Dict[str, Any]) -> Dict[str, Any]:
+        tid = str(tenant_doc.get("tenant_id") or "default").strip()
+        self.db.collection("tenants").document(tid).set(tenant_doc, merge=True)
+        return tenant_doc
+
+    def upsert_sku(self, sku_doc: Dict[str, Any]) -> Dict[str, Any]:
+        code = str(sku_doc["sku_code"]).strip().upper()
+        self.db.collection("inventory").document(code).set(sku_doc, merge=True)
+        return sku_doc
+
+    def apply_upi_payment(self, customer_id: str, amount_inr: int) -> None:
+        cust_ref = self.db.collection("customers").document(customer_id)
+        snap = cust_ref.get()
+        if not snap.exists:
+            return
+        data = snap.to_dict() or {}
+        prev_bal = int(data.get("balance_due") or 0)
+        new_bal = max(0, prev_bal - max(0, int(amount_inr)))
+        cust_ref.update({"balance_due": new_bal, "status": "SETTLED" if new_bal == 0 else data.get("status", "PARTIAL_PAID")})

@@ -22,11 +22,17 @@ GREETING_TEXT = (
 def _clean_text_for_speech(text: str, language: Optional[str] = None) -> str:
     """Normalizes currency, codes, and strips emojis so neural TTS speaks naturally in each language."""
     lang_low = (language or "").lower()
-    if "hindi (hi)" in lang_low:
+    if "hindi" in lang_low or "marathi" in lang_low or "मराठी" in (language or "") or "हिंदी" in (language or ""):
         rupee_word = "रुपये"
-    elif "tamil (ta)" in lang_low:
+    elif "bengali" in lang_low or "bangla" in lang_low or "বাংলা" in (language or ""):
+        rupee_word = "টাকা"
+    elif "gujarati" in lang_low or "ગુજરાતી" in (language or ""):
+        rupee_word = "રૂપિયા"
+    elif "kannada" in lang_low or "ಕನ್ನಡ" in (language or ""):
+        rupee_word = "ರೂಪಾಯಿ"
+    elif "tamil" in lang_low or "தமிழ்" in (language or ""):
         rupee_word = "ரூபாய்"
-    elif "telugu (te)" in lang_low:
+    elif "telugu" in lang_low or "తెలుగు" in (language or ""):
         rupee_word = "రూపాయలు"
     else:
         rupee_word = "rupees"
@@ -42,13 +48,22 @@ def _clean_text_for_speech(text: str, language: Optional[str] = None) -> str:
 
 
 def pick_neural_voice(text: str, language: Optional[str] = None) -> str:
-    """Selects the most natural Indian neural voice for English, Hinglish, Hindi, Tanglish, or Tamil."""
-    lang_low = (language or "").lower()
-    if "hindi (hi)" in lang_low or sum(1 for ch in text if "\u0900" <= ch <= "\u097f") >= 2:
+    """Selects the most natural Indian neural voice across all 9 supported languages."""
+    lang_raw = language or ""
+    lang_low = lang_raw.lower()
+    if "bengali" in lang_low or "bangla" in lang_low or "বাংলা" in lang_raw or sum(1 for ch in text if "\u0980" <= ch <= "\u09ff") >= 2:
+        return "bn-IN-TanishaaNeural"
+    if "marathi" in lang_low or "मराठी" in lang_raw:
+        return "mr-IN-AarohiNeural"
+    if "gujarati" in lang_low or "ગુજરાતી" in lang_raw or sum(1 for ch in text if "\u0a80" <= ch <= "\u0aff") >= 2:
+        return "gu-IN-DhwaniNeural"
+    if "kannada" in lang_low or "ಕನ್ನಡ" in lang_raw or sum(1 for ch in text if "\u0c80" <= ch <= "\u0cff") >= 2:
+        return "kn-IN-SapnaNeural"
+    if "hindi (hi)" in lang_low or "हिंदी" in lang_raw or sum(1 for ch in text if "\u0900" <= ch <= "\u097f") >= 2:
         return "hi-IN-SwaraNeural"
-    if "tamil (ta)" in lang_low or sum(1 for ch in text if "\u0b80" <= ch <= "\u0bff") >= 2:
+    if "tamil (ta)" in lang_low or "தமிழ்" in lang_raw or sum(1 for ch in text if "\u0b80" <= ch <= "\u0bff") >= 2:
         return "ta-IN-PallaviNeural"
-    if "telugu (te)" in lang_low or sum(1 for ch in text if "\u0c00" <= ch <= "\u0c7f") >= 2:
+    if "telugu (te)" in lang_low or "తెలుగు" in lang_raw or sum(1 for ch in text if "\u0c00" <= ch <= "\u0c7f") >= 2:
         return "te-IN-ShrutiNeural"
     if lang_low.startswith("english"):
         return "en-IN-NeerjaExpressiveNeural"

@@ -50,6 +50,8 @@ async def process_whatsapp_voice_note(
     image_mime_type: str = "image/jpeg",
     image_data_url: Optional[str] = None,
     active_store: Optional[str] = None,
+    view_once: bool = False,
+    disappear_sec: int = 0,
 ) -> Dict[str, Any]:
     """
     Processes an incoming WhatsApp Chat message, audio voice note, or photo proof
@@ -66,4 +68,6 @@ async def process_whatsapp_voice_note(
         image_data_url=image_data_url,
         active_store=active_store,
         send_outbound_fn=send_meta_whatsapp_message,
+        view_once=view_once,
+        disappear_sec=disappear_sec,
     )

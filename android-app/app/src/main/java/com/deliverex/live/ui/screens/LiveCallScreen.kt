@@ -1,5 +1,11 @@
 package com.deliverex.live.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import com.deliverex.live.util.GoogleMapsHelper
+import com.deliverex.live.util.ShopGoogleMapEmbed
+import com.deliverex.live.ui.theme.formatInr
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,10 +91,15 @@ fun LiveCallScreen(
     onSendSampleDamageProof: () -> Unit
 ) {
     val pal = LocalDeliverExPalette.current
+    val context = LocalContext.current
     var textInput by remember { mutableStateOf("") }
     var storeDropdownExpanded by remember { mutableStateOf(false) }
 
-    val languages = listOf("Hinglish", "हिंदी", "Tanglish", "తెలుగు", "English")
+    val selectedCustomer = remember(state.erpState.customers, state.activeStore) {
+        state.erpState.customers.firstOrNull { it.name.equals(state.activeStore, ignoreCase = true) }
+    }
+
+    val languages = listOf("Hinglish", "हिंदी", "Tanglish", "తెలుగు", "मराठी", "ગુજરાતી", "ಕನ್ನಡ", "বাংলা", "English")
     val stores = remember(state.erpState.customers) {
         state.erpState.customers.map { it.name }.ifEmpty {
             listOf("Krishna Hardware", "Shri Ganesh Stores", "Bharat Traders", "Murugan Builders")
@@ -108,39 +119,40 @@ fun LiveCallScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Language Selector Chips
+        // 1. Clean Language Chips
         item {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 languages.forEach { lang ->
                     val selected = state.preferredLanguage == lang
                     Surface(
                         onClick = { onSelectLanguage(lang) },
                         shape = RoundedCornerShape(50),
-                        color = if (selected) pal.cyan.copy(alpha = 0.22f) else Color(0x66111B2E),
-                        border = BorderStroke(1.dp, if (selected) pal.cyan else pal.borderGlass)
+                        color = if (selected) pal.primary else pal.surfaceGlass,
+                        border = BorderStroke(1.dp, if (selected) pal.primary else pal.borderGlass),
+                        shadowElevation = if (!pal.isDark && selected) 2.dp else 0.dp
                     ) {
                         Text(
                             text = lang,
-                            color = if (selected) Color.White else Color(0xFFCBD5E1),
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            color = if (selected) pal.onPrimary else pal.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                         )
                     }
                 }
             }
         }
 
-        // 2. Hero Voice Call Card (Clean, thumb-friendly 54dp buttons)
+        // 2. Hero Voice Assistant Card
         item {
             GlassCard(
-                borderColor = if (state.callActive) pal.cyan.copy(alpha = 0.55f) else pal.borderGlass
+                borderColor = if (state.callActive) pal.success.copy(alpha = 0.6f) else pal.borderGlass
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -149,25 +161,22 @@ fun LiveCallScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.callActive) "VOICE CALL LIVE • $mm:$ss" else "DELIVERY VOICE ASSISTANT",
+                            text = if (state.callActive) "Voice Active • $mm:$ss" else "Voice Assistant",
                             color = if (state.callActive) pal.success else pal.primary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${state.driverName} • ${state.activeStore}",
-                            color = Color.White,
-                            fontSize = 16.sp,
+                            text = state.activeStore,
+                            color = pal.textPrimary,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    if (state.showDemoControls) {
-                        StatusPill(
-                            text = "${state.noiseFloorDb} dB",
-                            color = if (state.noiseFloorDb >= 70) pal.warning else pal.cyan
-                        )
-                    }
+                    StatusPill(
+                        text = state.preferredLanguage,
+                        color = pal.primary
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -186,10 +195,10 @@ fun LiveCallScreen(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = friendlyStatus,
-                            color = Color.White,
-                            fontSize = 13.sp,
+                            color = pal.textPrimary,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            lineHeight = 18.sp
+                            lineHeight = 19.sp
                         )
                         if (state.showDemoControls) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -203,9 +212,9 @@ fun LiveCallScreen(
                         } else {
                             Text(
                                 text = "Tell me shop name, bags delivered, damaged bags, or cash collected.",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
+                                color = pal.textMuted,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp
                             )
                         }
                     }
@@ -222,7 +231,7 @@ fun LiveCallScreen(
                         modifier = Modifier.weight(1f).height(54.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (state.callActive) pal.danger else pal.success,
-                            contentColor = Color(0xFF070B14)
+                            contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(16.dp)
                     ) {
@@ -234,7 +243,7 @@ fun LiveCallScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (state.callActive) "End Call" else "Start Voice Call",
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                     }
@@ -248,7 +257,7 @@ fun LiveCallScreen(
                             Icon(
                                 if (state.micMuted) Icons.Default.MicOff else Icons.Default.Mic,
                                 contentDescription = "Mute toggle",
-                                tint = if (state.micMuted) pal.danger else Color.White,
+                                tint = if (state.micMuted) pal.danger else pal.textPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -277,17 +286,16 @@ fun LiveCallScreen(
             }
         }
 
-        // 3. Shop Selection & Damaged Bag Photo
+        // 3. Shop Selection & Damage Photo
         item {
             GlassCard {
                 Text(
-                    "SHOP & DAMAGED BAG PHOTO",
-                    color = pal.secondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
+                    "Delivery Shop & Photo Proof",
+                    color = pal.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 ExposedDropdownMenuBox(
                     expanded = storeDropdownExpanded,
                     onExpandedChange = { storeDropdownExpanded = !storeDropdownExpanded }
@@ -315,6 +323,109 @@ fun LiveCallScreen(
                                     storeDropdownExpanded = false
                                 }
                             )
+                        }
+                    }
+                }
+
+                // Selected Shop Google Maps Location & 1-Tap Navigation Card
+                selectedCustomer?.let { shop ->
+                    Spacer(Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = pal.surfaceCard,
+                        border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "📍 ${shop.location} • ${shop.route}",
+                                        color = pal.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val subInfo = buildString {
+                                        if (shop.ownerContact.isNotBlank()) append("Owner: ${shop.ownerContact} • ")
+                                        append("Due: ${formatInr(shop.balanceDue)}")
+                                    }
+                                    Text(subInfo, color = pal.textMuted, fontSize = 11.sp)
+                                }
+                                StatusPill(
+                                    text = if (shop.latitude != null && shop.longitude != null) "📌 Exact Pin" else "📍 Maps",
+                                    color = if (shop.latitude != null && shop.longitude != null) pal.success else pal.primary
+                                )
+                            }
+                            ShopGoogleMapEmbed(
+                                shopName = shop.name,
+                                location = shop.location,
+                                latitude = shop.latitude,
+                                longitude = shop.longitude,
+                                baseUrl = state.baseUrl,
+                                height = 195.dp,
+                                borderColor = pal.primary.copy(alpha = 0.3f)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        GoogleMapsHelper.navigateToShopOnGoogleMaps(
+                                            context = context,
+                                            shopName = shop.name,
+                                            location = shop.location,
+                                            latitude = shop.latitude,
+                                            longitude = shop.longitude,
+                                            mapsUrl = shop.mapsUrl
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1.2f).height(44.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = pal.primary, contentColor = pal.onPrimary),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text("🧭 Redirect / Navigate", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        GoogleMapsHelper.openShopOnGoogleMaps(
+                                            context = context,
+                                            shopName = shop.name,
+                                            location = shop.location,
+                                            latitude = shop.latitude,
+                                            longitude = shop.longitude,
+                                            mapsUrl = shop.mapsUrl
+                                        )
+                                    },
+                                    modifier = Modifier.weight(0.9f).height(44.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text("🗺️ Open Maps", fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = pal.primary)
+                                }
+                                if (shop.phone.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_DIAL, Uri.parse("tel:${shop.phone}"))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.height(42.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp)
+                                    ) {
+                                        Text("📞", fontSize = 13.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -398,35 +509,26 @@ fun LiveCallScreen(
             }
         }
 
-        // 4. Helpful Tip Card (Plain Language)
+        // 4. Helpful Tip Card
         item {
-            GlassCard(borderColor = pal.cyan.copy(alpha = 0.35f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "💡 HELPFUL TIP FOR YOU",
-                        color = pal.cyan,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    StatusPill(state.guidance.language, pal.secondary)
-                }
+            GlassCard(borderColor = pal.primary.copy(alpha = 0.25f)) {
+                Text(
+                    "💡 Quick Tip",
+                    color = pal.primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
                 Spacer(Modifier.height(6.dp))
-                Text(state.guidance.coachTip, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(state.guidance.coachTip, color = pal.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 19.sp)
                 if (state.guidance.suggestedPhrase.isNotBlank()) {
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = pal.cyan.copy(alpha = 0.1f),
-                        border = BorderStroke(1.dp, pal.cyan.copy(alpha = 0.25f))
+                        color = pal.surfaceCard
                     ) {
                         Text(
-                            text = "💬 Tell shopkeeper: \"${state.guidance.suggestedPhrase}\"",
-                            color = Color(0xFFE0F2FE),
+                            text = "Say: \"${state.guidance.suggestedPhrase}\"",
+                            color = pal.textSecondary,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(10.dp)
                         )
@@ -435,22 +537,21 @@ fun LiveCallScreen(
             }
         }
 
-        // 5. Conversation & Type Message Box
+        // 5. Recent Conversation & Type Message Box
         item {
             GlassCard {
                 Text(
-                    "CONVERSATION",
-                    color = pal.secondary,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
+                    "Recent Conversation",
+                    color = pal.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(8.dp))
 
                 if (state.transcripts.isEmpty()) {
                     Text(
                         "Your voice conversation or typed delivery updates will appear here.",
-                        color = Color(0xFF94A3B8),
+                        color = pal.textMuted,
                         fontSize = 12.sp
                     )
                 } else {
@@ -598,12 +699,12 @@ private fun TranscriptBubble(msg: TranscriptMessage) {
         "system" -> {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = pal.cyan.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, pal.cyan.copy(alpha = 0.25f))
+                color = pal.primary.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.25f))
             ) {
                 Text(
                     msg.text,
-                    color = Color(0xFFBAE6FD),
+                    color = pal.textSecondary,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(8.dp)
                 )
@@ -612,28 +713,26 @@ private fun TranscriptBubble(msg: TranscriptMessage) {
         "user" -> {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF16243D),
-                border = BorderStroke(1.dp, pal.cyan.copy(alpha = 0.35f)),
+                color = pal.bubbleSentBg,
                 modifier = Modifier.fillMaxWidth().padding(start = 24.dp)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text("🚚 YOU", color = pal.cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("YOU", color = pal.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
-                    Text(msg.text, color = Color.White, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text(msg.text, color = pal.bubbleSentText, fontSize = 13.sp, lineHeight = 18.sp)
                 }
             }
         }
         else -> {
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF0A2622),
-                border = BorderStroke(1.dp, pal.success.copy(alpha = 0.4f)),
+                color = pal.surfaceCard,
                 modifier = Modifier.fillMaxWidth().padding(end = 24.dp)
             ) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text("🤖 DELIVEREX ASSISTANT", color = pal.success, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("RAJU BHAI AI", color = pal.success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
-                    Text(msg.text, color = Color(0xFFECFDF5), fontSize = 13.sp, lineHeight = 18.sp)
+                    Text(msg.text, color = pal.textPrimary, fontSize = 13.sp, lineHeight = 18.sp)
                 }
             }
         }

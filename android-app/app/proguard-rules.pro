@@ -12,6 +12,10 @@
 -keepclassmembers class com.deliverex.live.data.model.**$Companion {
     kotlinx.serialization.KSerializer serializer(...);
 }
+-keep,includedescriptorclasses class com.deliverex.live.update.** { *; }
+-keepclassmembers class com.deliverex.live.update.**$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 # OkHttp
 -dontwarn okhttp3.**

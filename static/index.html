@@ -3,13 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#191852" />
+  <link rel="manifest" href="/static/manifest.json" />
   <title>Raju Bhai — Live Voice &amp; Field Ops Assistant</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%230b1426'/><path d='M16 27c0-9 7-15 16-15s16 6 16 15H16z' fill='%23f59e0b'/><rect x='13' y='25' width='38' height='5' rx='2.5' fill='%23fbbf24'/><circle cx='32' cy='36' r='10' fill='%23fde68a'/><path d='M16 56c2-9 8-13 16-13s14 4 16 13H16z' fill='%2310b981'/></svg>" />
+  <link rel="icon" type="image/png" href="/static/raju-bhai-logo.png" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261121_9" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261128_10" />
 </head>
 <body class="min-h-screen flex flex-col lg:flex-row relative selection:bg-amber-400/30 selection:text-amber-100">
 
@@ -27,29 +29,13 @@
     <div class="space-y-4">
       <!-- Brand Identity -->
       <div class="flex items-center gap-3">
-        <div class="theme-logo-badge relative w-11 h-11 rounded-2xl flex items-center justify-center border border-white/40 z-lift-1 shrink-0 p-1.5 bg-slate-900">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class="w-8 h-8" aria-label="Raju Bhai Worker Logo">
-            <!-- Delivery Worker Cap -->
-            <path d="M16 25c0-9 7-15 16-15s16 6 16 15H16z" fill="#F59E0B"/>
-            <rect x="13" y="23" width="38" height="5" rx="2.5" fill="#FBBF24"/>
-            <rect x="29" y="13" width="6" height="8" rx="2" fill="#FEF3C7"/>
-            <!-- Face + Smile -->
-            <circle cx="32" cy="35" r="9.5" fill="#FDE68A"/>
-            <circle cx="28.5" cy="33.5" r="1.4" fill="#0F172A"/>
-            <circle cx="35.5" cy="33.5" r="1.4" fill="#0F172A"/>
-            <path d="M28.5 38.5c2 2 5 2 7 0" stroke="#0F172A" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-            <!-- Headset -->
-            <path d="M21.5 32v4a2 2 0 0 0 2 2h1v-7h-1a2 2 0 0 0-2 1z" fill="#38BDF8"/>
-            <path d="M22.5 37c1 4 4 5 7 5" stroke="#38BDF8" stroke-width="1.8" stroke-linecap="round" fill="none"/>
-            <!-- High-Vis Vest Shoulders -->
-            <path d="M16 56c2-9 8-13 16-13s14 4 16 13H16z" fill="#10B981"/>
-            <path d="M27 44l5 6 5-6" stroke="#FBBF24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-          </svg>
-          <span class="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-slate-950 animate-pulse"></span>
+        <div class="theme-logo-badge relative w-11 h-11 rounded-2xl overflow-hidden flex items-center justify-center border border-white/30 z-lift-1 shrink-0 bg-[#191852]">
+          <img src="/static/raju-bhai-logo.png" alt="Raju Bhai Logo" class="w-full h-full object-cover" />
+          <span class="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-slate-950 animate-pulse"></span>
         </div>
         <div class="min-w-0">
           <h1 class="font-heading font-extrabold tracking-tight text-white text-base leading-tight truncate">Raju Bhai</h1>
-          <p class="text-[11px] text-slate-300/80 truncate">Field Delivery &amp; Ops Helper</p>
+          <p class="text-[11px] text-slate-300/80 truncate">Live Voice, Maps &amp; Field Ops</p>
         </div>
       </div>
 
@@ -72,7 +58,35 @@
           <span>📊</span>
           <span>Insights, ROI &amp; Go-Live</span>
         </button>
+        <button id="viewCommercialBtn" onclick="switchMainView('commercial')" class="w-full text-left flex items-center gap-2.5 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/10 transition">
+          <span>🏢</span>
+          <span>SaaS Admin &amp; Tally Sync</span>
+        </button>
       </nav>
+
+      <!-- Role View, Prod/Demo Switch, GPS & Offline Queue -->
+      <div class="glass-well rounded-2xl p-3 space-y-2">
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Workspace Role</span>
+          <span id="offlineQueueBadge" onclick="flushOfflineQueue()" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">🟢 Online</span>
+        </div>
+        <select id="workspaceRoleSelect" onchange="onWorkspaceRoleChange()" class="w-full glass-well rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-amber-200 focus:outline-none focus:border-amber-400">
+          <option value="OWNER">👑 Owner / Admin (Full SaaS)</option>
+          <option value="MANAGER">📋 Area Manager (Approvals)</option>
+          <option value="DRIVER">🚚 Field Driver (Mobile Only)</option>
+        </select>
+        <div class="flex items-center gap-1.5">
+          <button id="prodDemoToggleBtn" type="button" onclick="toggleProdDemoMode()" class="btn-tactile flex-1 min-h-[34px] px-2 py-1 rounded-xl text-[11px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40" title="Switch between clean Production UI and Sales Demo triggers">
+            🎬 Demo Mode
+          </button>
+          <button id="gpsStampBadge" type="button" onclick="refreshDriverGps(false)" class="btn-tactile px-2 py-1 min-h-[34px] rounded-xl text-[10px] font-semibold bg-white/10 text-cyan-200 border border-white/15" title="Stamp live GPS coordinates onto damage photos">
+            📍 GPS
+          </button>
+        </div>
+        <button id="pwaInstallBtn" type="button" onclick="triggerPwaInstall()" class="hidden btn-tactile w-full py-1.5 px-2.5 rounded-xl text-[11px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">
+          📲 Install Mobile App (PWA)
+        </button>
+      </div>
 
       <!-- Live Telemetry Stack -->
       <div class="glass-well rounded-2xl p-3 space-y-2.5">
@@ -98,19 +112,24 @@
         </div>
       </div>
 
-      <!-- Color Scheme Swatches (Royal Gold + All Themes) -->
+      <!-- 6 Curated Android Themes + 1-Tap Daylight Light / Dark Mode Toggle -->
       <div class="glass-well rounded-2xl p-3 space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Color Scheme</span>
-          <span id="activeThemeLabel" class="text-[10px] font-bold uppercase tracking-wider text-amber-200">Gold</span>
+        <div class="flex items-center justify-between gap-1.5">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Theme</span>
+            <span id="activeThemeLabel" class="text-[10px] font-bold uppercase tracking-wider text-amber-200">Daylight Pro</span>
+          </div>
+          <button id="webThemeModeBtn" type="button" onclick="toggleWebDarkMode()" class="btn-tactile px-2.5 py-1 rounded-xl text-[10px] font-extrabold bg-white/10 text-white border border-white/15" title="Toggle Daylight Light / Dark Mode">
+            🌙 Dark
+          </button>
         </div>
         <div class="flex items-center justify-between gap-1.5 pt-0.5">
-          <button type="button" onclick="setColorTheme('gold')" id="swatch-gold" class="theme-swatch active" style="background: linear-gradient(135deg, #fde68a, #f59e0b)" title="Royal Gold"></button>
-          <button type="button" onclick="setColorTheme('emerald')" id="swatch-emerald" class="theme-swatch" style="background: linear-gradient(135deg, #6ee7b7, #06b6d4)" title="Emerald Cyber"></button>
-          <button type="button" onclick="setColorTheme('sapphire')" id="swatch-sapphire" class="theme-swatch" style="background: linear-gradient(135deg, #60a5fa, #a78bfa)" title="Sapphire Violet"></button>
-          <button type="button" onclick="setColorTheme('ruby')" id="swatch-ruby" class="theme-swatch" style="background: linear-gradient(135deg, #fb7185, #ec4899)" title="Crimson Ruby"></button>
-          <button type="button" onclick="setColorTheme('platinum')" id="swatch-platinum" class="theme-swatch" style="background: linear-gradient(135deg, #f8fafc, #94a3b8)" title="Arctic Platinum"></button>
-          <button type="button" onclick="setColorTheme('sunset')" id="swatch-sunset" class="theme-swatch" style="background: linear-gradient(135deg, #fb923c, #f43f5e)" title="Sunset Copper"></button>
+          <button type="button" onclick="setColorTheme('khatabook')" id="swatch-khatabook" class="theme-swatch active" style="background: linear-gradient(135deg, #2563eb, #10b981)" title="Daylight Pro (Khatabook)"></button>
+          <button type="button" onclick="setColorTheme('whatsapp')" id="swatch-whatsapp" class="theme-swatch" style="background: linear-gradient(135deg, #10b981, #06b6d4)" title="WhatsApp Green"></button>
+          <button type="button" onclick="setColorTheme('phonepe')" id="swatch-phonepe" class="theme-swatch" style="background: linear-gradient(135deg, #7c3aed, #ec4899)" title="PhonePe Royal"></button>
+          <button type="button" onclick="setColorTheme('ocean')" id="swatch-ocean" class="theme-swatch" style="background: linear-gradient(135deg, #0284c7, #38bdf8)" title="Ocean Blue"></button>
+          <button type="button" onclick="setColorTheme('gold')" id="swatch-gold" class="theme-swatch" style="background: linear-gradient(135deg, #fde68a, #f59e0b)" title="Royal Gold"></button>
+          <button type="button" onclick="setColorTheme('saffron')" id="swatch-saffron" class="theme-swatch" style="background: linear-gradient(135deg, #fb923c, #ea580c)" title="Saffron Warm"></button>
         </div>
       </div>
     </div>
@@ -271,12 +290,13 @@
               </div>
 
               <div class="flex items-center justify-between gap-2">
-                <div>
+                <div class="min-w-0 flex-1">
                   <div class="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-                    Raju Kumar &bull; Field Driver
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                    <input id="workerNameInput" type="text" value="Raju Kumar" aria-label="Worker Name" class="bg-transparent border-b border-white/20 focus:border-emerald-400 focus:outline-none text-xs font-bold text-white w-28" title="Worker name sent to Live AI & Tally logs" />
+                    <span class="text-[10px] text-slate-400">&bull; Worker</span>
                   </div>
-                  <div class="text-[11px] text-slate-300/80">Old Delhi Wholesale Market</div>
+                  <div class="text-[11px] text-slate-300/80 truncate">Live Multilingual Voice &amp; Maps</div>
                 </div>
                 <div class="glass-well flex p-0.5 rounded-xl text-[11px]">
                   <button id="tabLiveCall" onclick="switchDriverTab('live')" class="btn-tactile px-2.5 py-1.5 rounded-lg font-semibold bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
@@ -365,6 +385,10 @@
                     <option value="ta">தமிழ் (Tamil)</option>
                     <option value="tenglish">Tenglish (Telugu + English)</option>
                     <option value="te">తెలుగు (Telugu)</option>
+                    <option value="mr">मराठी (Marathi)</option>
+                    <option value="gu">ગુજરાતી (Gujarati)</option>
+                    <option value="kn">ಕನ್ನಡ (Kannada)</option>
+                    <option value="bn">বাংলা (Bengali)</option>
                   </select>
                   <span id="voiceLangBadge" class="text-[10px] font-bold px-2 py-1 rounded-full bg-amber-500/15 text-amber-200 border border-amber-400/35 whitespace-nowrap">Hinglish</span>
                 </div>
@@ -389,13 +413,34 @@
                     <span id="visionStatusBadge" class="text-slate-200 font-semibold px-2 py-0.5 rounded-full bg-white/5 border border-white/10">Ready</span>
                   </div>
                   <div class="flex items-center gap-1.5 mb-2">
-                    <span class="text-[10px] text-slate-300 whitespace-nowrap">Active Store:</span>
+                    <span class="text-[10px] text-slate-300 whitespace-nowrap">Delivery Shop:</span>
                     <select id="activeStoreSelect" class="flex-1 glass-well rounded-lg px-2.5 py-2 text-[11px] font-semibold text-cyan-200 focus:outline-none focus:border-cyan-400">
                       <option value="Krishna Hardware">Krishna Hardware (INV-8841 • Old Delhi)</option>
                       <option value="Shri Ganesh Stores">Shri Ganesh Stores (INV-8845 • Chandni Chowk)</option>
                       <option value="Bharat Traders">Bharat Traders (INV-8850 • Sadar Bazar)</option>
                       <option value="Murugan Builders">Murugan Builders (INV-8862 • T. Nagar Chennai)</option>
                     </select>
+                  </div>
+                  <!-- Embedded Interactive Google-Tile Map + 1-Tap Redirect / Navigate -->
+                  <div class="rounded-2xl glass-well p-2 mb-2.5 text-left space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <div id="workerShopMeta" class="text-[11px] font-semibold text-slate-200 truncate">📍 Loading shop location...</div>
+                      <span id="workerShopPinBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 shrink-0">📍 Maps</span>
+                    </div>
+                    <div class="rounded-xl overflow-hidden border border-white/15 bg-slate-200 h-[175px]">
+                      <iframe id="workerShopMapFrame" title="Live Shop Location Map" class="w-full h-full border-0 block" loading="lazy"></iframe>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                      <button type="button" onclick="navigateWorkerShop()" class="btn-tactile flex-1 py-2 px-2.5 rounded-xl bg-gradient-to-r from-indigo-500 to-blue-600 text-white font-extrabold text-[11px]">
+                        🧭 Redirect / Navigate
+                      </button>
+                      <button type="button" onclick="openWorkerShopInMaps()" class="btn-tactile py-2 px-2.5 rounded-xl bg-white/10 text-cyan-200 border border-white/15 font-bold text-[11px]">
+                        🗺️ Open Maps
+                      </button>
+                      <button id="workerCallShopBtn" type="button" onclick="callWorkerShop()" class="btn-tactile py-2 px-2.5 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 font-bold text-[11px]" title="Call Shop Owner">
+                        📞
+                      </button>
+                    </div>
                   </div>
                   <div class="flex gap-2">
                     <button id="cameraToggleBtn" onclick="toggleLiveCamera()" class="btn-tactile flex-1 min-h-[40px] py-1.5 px-2 rounded-xl bg-cyan-500/20 text-cyan-100 border border-cyan-400/35 font-semibold text-[11px]">
@@ -418,8 +463,8 @@
                 </div>
               </div>
 
-              <!-- Live Field Triggers -->
-              <div class="subtile-4d rounded-2xl p-3">
+              <!-- Live Field Triggers (hidden automatically in Live Production Mode) -->
+              <div class="demo-only-block subtile-4d rounded-2xl p-3">
                 <div class="flex items-center justify-between mb-2">
                   <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-100">Live Field Triggers</span>
                   <span class="text-[10px] text-cyan-300 font-semibold">Hinglish &bull; Tanglish &bull; Barge-In</span>
@@ -464,53 +509,69 @@
             <!-- TAB B: WHATSAPP BUSINESS CHAT & VOICE NOTES -->
             <div id="driverWhatsAppPanel" class="hidden p-3.5 flex-1 flex flex-col gap-2.5">
               <div class="wa-glass-screen rounded-2xl overflow-hidden flex-1 flex flex-col justify-between min-h-[540px]">
-                <div class="px-3 py-2.5 bg-emerald-950/55 border-b border-emerald-400/20 flex items-center justify-between gap-2">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    <div class="relative w-8 h-8 rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 text-slate-950 font-black text-xs flex items-center justify-center shrink-0 border border-white/30">
-                      DX
-                      <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-slate-950"></span>
-                    </div>
-                    <div class="min-w-0">
-                      <div class="text-xs font-extrabold text-white flex items-center gap-1 truncate">
-                        <span>Raju Bhai Official Ops</span>
-                        <span class="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-cyan-400 text-slate-950 text-[8px] font-black" title="Verified Business">✓</span>
+                <div class="px-3 py-2.5 bg-emerald-950/55 border-b border-emerald-400/20 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      <img src="/static/raju-bhai-logo.png" alt="Raju Bhai" class="w-8 h-8 rounded-full object-cover border border-white/30 shrink-0" />
+                      <div class="min-w-0">
+                        <div class="text-xs font-extrabold text-white flex items-center gap-1 truncate">
+                          <span>Raju Bhai Ops Chat</span>
+                          <span class="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-cyan-400 text-slate-950 text-[8px] font-black">✓</span>
+                        </div>
+                        <div id="waWorkflowStageBadge" class="text-[10px] text-emerald-300/85 truncate">Direct VoIP &bull; Snap Shield &bull; Playable Audio</div>
                       </div>
-                      <div id="waWorkflowStageBadge" class="text-[10px] text-emerald-300/85 truncate">Workflow: IDLE &bull; Cloud API</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="initiateWebVoipCall()" class="btn-tactile px-2.5 py-1 rounded-xl bg-emerald-500 text-slate-950 font-extrabold text-[11px]" title="Two-Way In-App Voice Call">
+                        📞 Call
+                      </button>
+                      <button id="snapModeBtn" type="button" onclick="cycleSnapSecurityMode()" class="btn-tactile px-2 py-1 rounded-xl bg-white/10 text-amber-200 border border-amber-400/35 font-bold text-[10px]" title="Toggle Snap Shield View-Once / 60s Disappearing">
+                        🔒 Standard
+                      </button>
                     </div>
                   </div>
-                  <button type="button" onclick="sendSampleWhatsAppNote()" class="btn-tactile px-2 py-1 rounded-lg bg-emerald-500/20 text-emerald-200 border border-emerald-400/35 font-bold text-[10px] whitespace-nowrap" title="Send sample Hinglish WhatsApp voice note">
-                    ⚡ Sample Note
-                  </button>
+                  <div class="flex items-center gap-1.5 glass-well p-1 rounded-xl">
+                    <button id="chatTabDirect" type="button" onclick="setOpsChatChannel('DIRECT')" class="flex-1 py-1.5 px-2 rounded-lg text-[11px] font-bold bg-emerald-500/25 text-emerald-200 border border-emerald-400/40">
+                      👤 Priya Ma'am (Direct)
+                    </button>
+                    <button id="chatTabAi" type="button" onclick="setOpsChatChannel('AI')" class="flex-1 py-1.5 px-2 rounded-lg text-[11px] font-semibold text-slate-300 hover:bg-white/5">
+                      🤖 Ask AI (Private)
+                    </button>
+                  </div>
                 </div>
 
-                <div id="waChatFeed" class="p-3 space-y-2.5 overflow-y-auto flex-1 max-h-[380px]"></div>
+                <div id="waChatFeed" class="p-3 space-y-2.5 overflow-y-auto flex-1 max-h-[360px]"></div>
 
                 <div class="p-2.5 bg-slate-950/65 border-t border-white/10 space-y-2">
                   <div class="flex flex-wrap gap-1">
-                    <button type="button" onclick="sendWhatsAppQuickMessage('Krishna Hardware ka balance kitna hai?')" class="px-2 py-1 rounded-full bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-[10px] font-semibold text-slate-200 transition">
-                      💰 Check Due
+                    <button type="button" onclick="sendManagerPresetFromWeb('ledger_pdf')" class="px-2 py-1 rounded-full bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/35 text-[10px] font-bold text-indigo-200 transition">
+                      📄 Send Ledger PDF
                     </button>
-                    <button type="button" onclick="sendWhatsAppQuickMessage('Krishna Hardware pe 18 bags delivered, 2 damaged, 15000 cash, 500 discount')" class="px-2 py-1 rounded-full bg-white/5 hover:bg-amber-500/20 border border-white/10 text-[10px] font-semibold text-amber-200 transition">
-                      ⚠️ 18 Ok + 2 Dmg + ₹500
+                    <button type="button" onclick="sendManagerPresetFromWeb('gst_pdf')" class="px-2 py-1 rounded-full bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-[10px] font-bold text-amber-200 transition">
+                      🧾 Send GST Bill PDF
+                    </button>
+                    <button type="button" onclick="setOpsChatChannel('AI'); sendWhatsAppQuickMessage(getActiveStoreName() + ' ka balance kitna hai?')" class="px-2 py-1 rounded-full bg-white/5 hover:bg-emerald-500/20 border border-white/10 text-[10px] font-semibold text-slate-200 transition">
+                      💰 Ask Balance
                     </button>
                     <button type="button" onclick="sendWhatsAppDamageProof()" class="px-2 py-1 rounded-full bg-white/5 hover:bg-cyan-500/20 border border-white/10 text-[10px] font-semibold text-cyan-200 transition">
                       📸 Photo Proof
-                    </button>
-                    <button type="button" onclick="sendWhatsAppQuickMessage('Aaj ka route summary aur pending approvals dikhao')" class="px-2 py-1 rounded-full bg-white/5 hover:bg-indigo-500/20 border border-white/10 text-[10px] font-semibold text-indigo-200 transition">
-                      📊 Route Status
                     </button>
                   </div>
 
                   <form onsubmit="sendWhatsAppTextChat(event)" class="flex items-center gap-1.5">
                     <input id="waPhotoInput" type="file" accept="image/*" class="hidden" onchange="handleWaPhotoSelected(event)" />
-                    <button type="button" onclick="document.getElementById('waPhotoInput').click()" class="btn-tactile w-10 h-10 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 border border-white/15 flex items-center justify-center text-sm shrink-0" title="Attach photo proof">
+                    <input id="waFileInput" type="file" accept=".pdf,image/*,audio/*,.csv,.txt,.doc,.docx" class="hidden" onchange="handleWaFileSelected(event)" />
+                    <button type="button" onclick="document.getElementById('waPhotoInput').click()" class="btn-tactile w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 text-slate-200 border border-white/15 flex items-center justify-center text-sm shrink-0" title="Attach photo">
                       📷
                     </button>
-                    <input id="waChatInput" type="text" placeholder="Message in Hinglish / Tanglish / English..." class="flex-1 min-w-0 glass-well rounded-xl px-3 py-2.5 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400" />
-                    <button id="waRecordBtn" type="button" onclick="toggleWhatsAppRecord()" class="btn-tactile w-10 h-10 rounded-xl bg-white/10 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/35 flex items-center justify-center text-sm shrink-0" title="Record & send WhatsApp voice note">
+                    <button type="button" onclick="document.getElementById('waFileInput').click()" class="btn-tactile w-9 h-9 rounded-xl bg-white/10 hover:bg-white/15 text-cyan-200 border border-white/15 flex items-center justify-center text-sm shrink-0" title="Send any PDF or File">
+                      📎
+                    </button>
+                    <input id="waChatInput" type="text" placeholder="Direct message to Priya Ma'am / Worker..." class="flex-1 min-w-0 glass-well rounded-xl px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-emerald-400" />
+                    <button id="waRecordBtn" type="button" onclick="toggleWhatsAppRecord()" class="btn-tactile w-9 h-9 rounded-xl bg-white/10 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/35 flex items-center justify-center text-sm shrink-0" title="Record & send playable voice note">
                       🎤
                     </button>
-                    <button id="waSendBtn" type="submit" class="btn-tactile px-3.5 h-10 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-500 text-slate-950 font-black text-xs shrink-0">
+                    <button id="waSendBtn" type="submit" class="btn-tactile px-3 h-9 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-500 text-slate-950 font-black text-xs shrink-0">
                       ➤
                     </button>
                   </form>
@@ -693,8 +754,8 @@
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Live Tally / SAP Ledger</h3>
                 <div class="flex items-center gap-1.5">
-                  <button type="button" onclick="exportTallyXml()" class="btn-tactile mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/40" title="Export TallyPrime XML Vouchers">📥 Tally XML</button>
-                  <button type="button" onclick="exportLedgerCsv()" class="btn-tactile mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-slate-200 border border-white/20" title="Export CSV">📊 CSV</button>
+                  <button type="button" onclick="downloadFileWithAuth('/api/ledger/export/ledger.pdf','RajuBhai_Ledger_Statement.pdf')" class="btn-tactile mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/45" title="Download Clean Account Ledger Statement PDF">📄 Ledger PDF</button>
+                  <button type="button" onclick="exportLedgerCsv()" class="btn-tactile mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-slate-200 border border-white/20" title="Export Excel CSV">📊 CSV</button>
                   <span id="storageModePill" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 font-semibold">Auto-Synced</span>
                 </div>
               </div>
@@ -1125,6 +1186,260 @@
         <div id="goLiveChecksList" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"></div>
       </div>
     </section>
+
+    <!-- MAIN VIEW 4: COMMERCIAL SAAS HUB (PHASE 1–3: ONBOARDING, RBAC, EOD, TALLY PUSH, UPI QR, PDF & METERING) -->
+    <section id="commercialView" class="hidden max-w-[1440px] w-full mx-auto px-4 lg:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- Tenant & RBAC Sign-In Header -->
+      <div class="lg:col-span-12 glass-4d glass-amber rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Commercial SaaS Control Center</span>
+          <h2 class="text-lg font-extrabold text-white mt-0.5">Multi-Tenant Onboarding, TallyPrime Sync &amp; Cash Reconciliation</h2>
+          <p id="commercialCompanyBadge" class="text-xs text-slate-300 mt-0.5">Loading workspace settings...</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <select id="roleLoginSelect" class="glass-well rounded-xl px-2.5 py-2 text-xs font-bold text-amber-200">
+            <option value="OWNER">Owner (PIN: 9999)</option>
+            <option value="MANAGER">Manager (PIN: 4242)</option>
+            <option value="DRIVER">Driver (PIN: 1111)</option>
+          </select>
+          <input id="roleLoginPin" type="password" inputmode="numeric" placeholder="PIN" class="w-24 glass-well rounded-xl px-3 py-2 text-xs text-white placeholder-slate-400" />
+          <button type="button" onclick="signInWithRolePin()" class="btn-tactile px-3.5 py-2 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 font-extrabold text-xs">🔐 Sign In</button>
+          <span id="commercialAuthStatus" class="mono text-[10px] px-2.5 py-1 rounded-full bg-white/10 text-emerald-300 border border-white/15">Ready</span>
+        </div>
+      </div>
+
+      <!-- Phase 2: End-of-Day Cash Reconciliation + Real TallyPrime Sync + GST PDF -->
+      <div class="lg:col-span-7 glass-4d glass-emerald rounded-3xl p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-white">End-of-Day Cash Reconciliation &amp; TallyPrime Sync</h3>
+            <p class="text-[11px] text-slate-300">Driver cash deposit totals, UPI settlements, XML export &amp; direct TallyPrime Port-9000 push.</p>
+          </div>
+          <button type="button" onclick="refreshCommercialHub()" class="btn-tactile px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/10 text-white border border-white/15">↻ Refresh</button>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div class="subtile-4d rounded-2xl p-3">
+            <div class="text-[10px] text-slate-400">Cash To Deposit</div>
+            <div id="eodCashDeposit" class="mono text-lg font-black text-emerald-300 mt-0.5">₹0</div>
+          </div>
+          <div class="subtile-4d rounded-2xl p-3">
+            <div class="text-[10px] text-slate-400">UPI Reconciled</div>
+            <div id="eodUpiReconciled" class="mono text-lg font-black text-cyan-300 mt-0.5">₹0</div>
+          </div>
+          <div class="subtile-4d rounded-2xl p-3">
+            <div class="text-[10px] text-slate-400">Open Approvals</div>
+            <div id="eodPendingApprovals" class="mono text-lg font-black text-amber-300 mt-0.5">0</div>
+          </div>
+          <div class="subtile-4d rounded-2xl p-3">
+            <div class="text-[10px] text-slate-400">Market Due</div>
+            <div id="eodOutstanding" class="mono text-lg font-black text-rose-300 mt-0.5">₹0</div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-400">
+                <th class="py-2 pr-2">Driver</th>
+                <th class="py-2 pr-2">Deliveries</th>
+                <th class="py-2 pr-2">Cash Deposit</th>
+                <th class="py-2 pr-2">Discounts</th>
+                <th class="py-2">Status</th>
+              </tr>
+            </thead>
+            <tbody id="eodDriverTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button type="button" onclick="downloadFileWithAuth('/api/ledger/export/ledger.pdf','RajuBhai_Ledger_Statement.pdf')" class="btn-tactile px-3 py-2 rounded-xl text-xs font-extrabold bg-indigo-500/25 text-indigo-200 border border-indigo-400/45">📄 Ledger Statement PDF</button>
+          <button type="button" onclick="downloadFileWithAuth('/api/receipts/latest/pdf','DeliverEx_GST_Receipt.pdf')" class="btn-tactile px-3 py-2 rounded-xl text-xs font-extrabold bg-amber-500/20 text-amber-200 border border-amber-400/40">🧾 GST Bill PDF</button>
+          <button type="button" onclick="downloadFileWithAuth('/api/reconciliation/eod.csv','deliverex_eod_reconciliation.csv')" class="btn-tactile px-3 py-2 rounded-xl text-xs font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/40">📊 Excel Sheet (CSV)</button>
+        </div>
+        <div id="tallyPushStatus" class="text-[11px] text-slate-300"></div>
+      </div>
+
+      <!-- Phase 2: Instant UPI Payment Link & Voice Usage Metering -->
+      <div class="lg:col-span-5 space-y-4">
+        <div class="glass-4d rounded-3xl p-5 space-y-3">
+          <h3 class="text-sm font-extrabold text-white">Instant UPI Collection Link &amp; Reconciliation</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="upiCustomerSelect" class="sm:col-span-2 glass-well rounded-xl px-2.5 py-2 text-xs text-cyan-200"></select>
+            <input id="upiAmountInput" type="number" placeholder="Amount ₹ (auto)" class="glass-well rounded-xl px-2.5 py-2 text-xs text-white placeholder-slate-400" />
+          </div>
+          <button type="button" onclick="generateUpiPaymentLink()" class="btn-tactile w-full py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950">📲 Generate UPI Payment Link</button>
+          <div id="upiLinkResultBox" class="hidden rounded-2xl p-3 bg-white/5 border border-emerald-400/30"></div>
+        </div>
+
+        <div class="glass-4d rounded-3xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-white">Voice Cost Guardrails &amp; Usage</h3>
+            <span id="usageCostText" class="mono text-xs font-black text-emerald-300">₹0.00</span>
+          </div>
+          <div class="flex items-center justify-between text-xs text-slate-300">
+            <span id="usageMinutesText" class="mono">0 / 600 min</span>
+            <span id="usageSessionsText" class="mono text-slate-400">0 calls</span>
+          </div>
+          <div class="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+            <div id="usageQuotaBar" class="h-full bg-gradient-to-r from-emerald-400 to-amber-400 transition-all" style="width: 4%"></div>
+          </div>
+          <p class="text-[11px] text-slate-400">Auto-hangup idle guardrail saves Gemini Live Audio minutes automatically.</p>
+        </div>
+      </div>
+
+      <!-- Priya's Dedicated Delivery Shops Manager (Add / Edit + GPS Pin + Live Google Map Preview) -->
+      <div class="lg:col-span-6 glass-4d glass-emerald rounded-3xl p-5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 id="shopFormTitle" class="text-sm font-extrabold text-white">Add New Delivery Shop (Syncs to AI &amp; Maps)</h3>
+            <p class="text-[11px] text-slate-300">Appears instantly in Raju Bhai AI, Google Maps &amp; Worker's Delivery Shop dropdown.</p>
+          </div>
+          <button type="button" onclick="resetWebShopForm()" class="btn-tactile px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white/10 text-cyan-200 border border-white/15">+ New</button>
+        </div>
+
+        <form onsubmit="saveShopFromWebForm(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div class="sm:col-span-2">
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Shop Name *</label>
+            <input id="shopFormName" type="text" placeholder="e.g. Aravind Stores" required class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Shop Owner / Contact</label>
+            <input id="shopFormOwner" type="text" placeholder="e.g. Aravind Rao" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Phone Number</label>
+            <input id="shopFormPhone" type="text" placeholder="+91-98480-11223" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white mono" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Area / Market Location</label>
+            <input id="shopFormLocation" type="text" placeholder="e.g. Visakhapatnam Marripalem" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+          <div>
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Delivery Route</label>
+            <input id="shopFormRoute" type="text" value="Route-1" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+          <div class="sm:col-span-2 grid grid-cols-3 gap-2">
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Expected Qty</label>
+              <input id="shopFormBags" type="number" value="20" min="1" class="w-full mt-1 glass-well rounded-xl px-2.5 py-2 text-xs text-white mono" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Opening Due ₹</label>
+              <input id="shopFormBalance" type="number" value="10000" min="0" class="w-full mt-1 glass-well rounded-xl px-2.5 py-2 text-xs text-amber-200 mono" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Credit Limit ₹</label>
+              <input id="shopFormCredit" type="number" value="50000" min="0" class="w-full mt-1 glass-well rounded-xl px-2.5 py-2 text-xs text-cyan-200 mono" />
+            </div>
+          </div>
+          <div class="sm:col-span-2">
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Products Supplied / Delivery Notes for AI</label>
+            <textarea id="shopFormNotes" rows="2" placeholder="e.g. UltraTech 50kg & Birla Putty • Morning delivery before 11 AM" class="w-full mt-1 glass-well rounded-xl p-2.5 text-xs text-white"></textarea>
+          </div>
+          <div class="sm:col-span-2 space-y-2">
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Google Maps Link or GPS Pin</label>
+            <div class="flex gap-2">
+              <input id="shopFormMapsUrl" type="text" placeholder="Paste Google Maps link or click 'Use Current GPS'" class="flex-1 glass-well rounded-xl px-3 py-2 text-xs text-cyan-200" />
+              <button type="button" onclick="useCurrentGpsForShop()" class="btn-tactile px-3 py-2 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 font-bold text-xs whitespace-nowrap">📍 Use GPS</button>
+            </div>
+            <div id="shopFormGpsBadge" class="hidden inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"></div>
+            <div id="ownerShopMapPreviewWrap" class="hidden rounded-xl overflow-hidden border border-white/15 h-[160px]">
+              <iframe id="ownerShopMapFrame" title="Shop Location Preview" class="w-full h-full border-0 block"></iframe>
+            </div>
+          </div>
+          <div class="sm:col-span-2">
+            <button id="shopFormSubmitBtn" type="submit" class="btn-tactile w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-400 to-teal-500 text-slate-950 font-extrabold text-xs">+ Save Shop &amp; Sync to AI &amp; Maps</button>
+          </div>
+        </form>
+
+        <div class="pt-2 border-t border-white/10 space-y-2">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">All Active Route Shops (Click Edit or Map)</div>
+          <div id="commercialShopsList" class="space-y-2 max-h-60 overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="pt-2 border-t border-white/10 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold text-white">Bulk Add Shops (1 per line or CSV)</span>
+            <button type="button" onclick="fillSampleCustomerCsv()" class="text-[11px] font-bold text-cyan-300 hover:underline">Load Sample</button>
+          </div>
+          <textarea id="csvCustomersInput" rows="2" placeholder="Paste shop names (1 per line) or CSV rows..." class="w-full glass-well rounded-xl p-2.5 text-[11px] mono text-slate-100 placeholder-slate-500"></textarea>
+          <button type="button" onclick="submitCustomerCsvImport()" class="btn-tactile w-full py-2 rounded-xl bg-cyan-500/20 text-cyan-100 border border-cyan-400/40 font-bold text-xs">📥 Import Shops into Live ERP</button>
+        </div>
+      </div>
+
+      <!-- Priya's Business Profile, Industry Use Case & AI Setup -->
+      <div class="lg:col-span-6 space-y-4">
+        <div class="glass-4d rounded-3xl p-5 space-y-3">
+          <div>
+            <h3 class="text-sm font-extrabold text-white">Business Use Case &amp; AI Setup</h3>
+            <p class="text-[11px] text-slate-300">Configure what your wholesale business supplies, your unit name, and custom rules synced live into Raju Bhai AI.</p>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" onclick="applyBusinessPreset('cement')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-amber-500/20 border border-white/15 text-[10px] font-bold text-slate-200">🏗️ Cement &amp; Hardware</button>
+            <button type="button" onclick="applyBusinessPreset('fmcg')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-emerald-500/20 border border-white/15 text-[10px] font-bold text-slate-200">🛒 FMCG / Kirana</button>
+            <button type="button" onclick="applyBusinessPreset('dairy')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-cyan-500/20 border border-white/15 text-[10px] font-bold text-slate-200">🥛 Dairy / Beverages</button>
+            <button type="button" onclick="applyBusinessPreset('pharma')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-indigo-500/20 border border-white/15 text-[10px] font-bold text-slate-200">💊 Pharma / Medical</button>
+            <button type="button" onclick="applyBusinessPreset('textiles')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-rose-500/20 border border-white/15 text-[10px] font-bold text-slate-200">🧵 Textiles</button>
+          </div>
+          <form onsubmit="saveTenantSettingsForm(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Your Wholesale Company Name (for GST Bills)</label>
+              <input id="cfgCompanyName" type="text" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Business Type / Industry</label>
+              <input id="cfgBusinessType" type="text" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Unit Name (bags/boxes/crates)</label>
+              <input id="cfgUnitLabel" type="text" value="bags" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-emerald-200 font-bold" />
+            </div>
+            <div class="sm:col-span-2">
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Business Use Case &amp; Custom AI Instructions</label>
+              <textarea id="cfgBusinessUseCase" rows="3" class="w-full mt-1 glass-well rounded-xl p-2.5 text-xs text-white"></textarea>
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">GSTIN</label>
+              <input id="cfgGstin" type="text" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white mono" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Driver Auto-Discount Cap (₹)</label>
+              <input id="cfgDiscountLimit" type="number" min="0" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-amber-200 mono" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Company UPI VPA</label>
+              <input id="cfgUpiVpa" type="text" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-cyan-200 mono" />
+            </div>
+            <div>
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Idle Call Auto-Timeout (sec)</label>
+              <input id="cfgIdleTimeout" type="number" min="30" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white mono" />
+            </div>
+            <input id="cfgTallyUrl" type="hidden" value="http://127.0.0.1:9000" />
+            <div class="sm:col-span-2">
+              <button type="submit" class="btn-tactile w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-300 to-amber-500 text-slate-950 font-extrabold text-xs">💾 Save Business Profile &amp; Sync AI</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="glass-4d rounded-3xl p-5 space-y-2.5">
+          <h3 class="text-sm font-extrabold text-white">Active Company SOP Rules &amp; Team Roles</h3>
+          <div id="commercialPoliciesList" class="space-y-2 max-h-40 overflow-y-auto pr-1"></div>
+          <div class="pt-2 border-t border-white/10">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Authorized Team (RBAC)</div>
+            <div id="commercialUsersList" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <div class="glass-4d rounded-3xl p-5 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-extrabold text-white">Immutable Audit Trail</h3>
+            <span id="commercialChainBadge" class="mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">SHA-256 Verified</span>
+          </div>
+          <div id="commercialAuditList" class="space-y-1.5 max-h-44 overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </section>
   </div>
 
   <!-- FLOATING CHART TOOLTIP, TOASTS & AR VISION LIGHTBOX -->
@@ -1163,6 +1478,23 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261128_1"></script>
+  <!-- TWO-WAY IN-APP VOIP CALL OVERLAY MODAL -->
+  <div id="voipCallModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div class="glass-4d rounded-3xl p-6 max-w-xs w-full text-center space-y-4">
+      <img src="/static/raju-bhai-logo.png" alt="Raju Bhai" class="w-16 h-16 rounded-2xl mx-auto shadow-lg border border-white/25" />
+      <div>
+        <div id="voipPeerTitle" class="text-lg font-extrabold text-white">Priya Ma'am</div>
+        <div id="voipStatusText" class="text-xs text-emerald-300 mt-1">📞 Ringing inside Raju Bhai...</div>
+      </div>
+      <div class="flex items-center justify-center gap-3 pt-2">
+        <button id="voipAcceptBtn" type="button" onclick="acceptWebVoipCall()" class="hidden btn-tactile flex-1 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold text-xs">📞 Accept</button>
+        <button type="button" onclick="endWebVoipCall()" class="btn-tactile flex-1 py-2.5 rounded-2xl bg-rose-500 text-white font-extrabold text-xs">🔴 End Call</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=20261128_10"></script>
+  <script src="/static/commercial.js?v=20261128_10"></script>
+  <script src="/static/web-parity.js?v=20261128_10"></script>
 </body>
 </html>

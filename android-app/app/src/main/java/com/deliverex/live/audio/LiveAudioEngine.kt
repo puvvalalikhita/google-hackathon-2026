@@ -43,6 +43,12 @@ class LiveAudioEngine(private val context: Context) {
     private val trackLock = Any()
     private val playbackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(capacity = 96)
     private var playbackJob: Job? = null
+
+    // Dedicated full-duplex 16kHz playback track for WhatsApp-style Worker <-> Priya Ma'am in-app calls
+    private var p2pTrack: AudioTrack? = null
+    private val p2pTrackLock = Any()
+    private val p2pPlaybackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(capacity = 64)
+    private var p2pPlaybackJob: Job? = null
     @Volatile
     private var aiSpeakingUntilMs: Long = 0L
 
@@ -62,6 +68,139 @@ class LiveAudioEngine(private val context: Context) {
             }
         }
         startPlaybackWorker()
+        startP2pPlaybackWorker()
+    }
+
+    private fun startP2pPlaybackWorker() {
+        p2pPlaybackJob?.cancel()
+        p2pPlaybackJob = scope.launch(Dispatchers.IO) {
+            for (bytes in p2pPlaybackQueue) {
+                synchronized(p2pTrackLock) {
+                    runCatching {
+                        val track = ensureP2pAudioTrack()
+                        if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                            track.play()
+                        }
+                        track.write(bytes, 0, bytes.size)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureP2pAudioTrack(): AudioTrack {
+        p2pTrack?.let { if (it.state == AudioTrack.STATE_INITIALIZED) return it }
+        val sampleRate = 16000
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(3200)
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf * 3)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setSessionId(AudioManager.AUDIO_SESSION_ID_GENERATE)
+            .build()
+        p2pTrack = track
+        return track
+    }
+
+    fun enqueuePcm16k(base64Pcm16k: String) {
+        if (base64Pcm16k.isBlank()) return
+        runCatching {
+            val bytes = Base64.decode(base64Pcm16k, Base64.DEFAULT)
+            if (bytes.isNotEmpty()) {
+                p2pPlaybackQueue.trySend(bytes)
+            }
+        }
+    }
+
+    fun stopP2pPlayback() {
+        while (p2pPlaybackQueue.tryReceive().isSuccess) {
+            // drain buffered peer audio
+        }
+        synchronized(p2pTrackLock) {
+            runCatching {
+                p2pTrack?.pause()
+                p2pTrack?.flush()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun startP2pMicCapture(
+        onAudioChunk: (base64Pcm16k: String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        stopMicCapture()
+        val sampleRate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(3200)
+        val record = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+        } catch (t: Throwable) {
+            onError("Microphone unavailable: ${t.message}")
+            return
+        }
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            onError("Failed to initialize call microphone")
+            return
+        }
+        if (AcousticEchoCanceler.isAvailable()) {
+            echoCanceler = runCatching {
+                AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
+        if (NoiseSuppressor.isAvailable()) {
+            noiseSuppressor = runCatching {
+                NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
+        audioRecord = record
+        record.startRecording()
+
+        captureJob = scope.launch {
+            val frameSamples = 1600 // 100ms chunks at 16kHz
+            val shortBuf = ShortArray(frameSamples)
+            val byteBuf = ByteArray(frameSamples * 2)
+            while (isActive && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                val read = record.read(shortBuf, 0, frameSamples)
+                if (read > 0) {
+                    for (i in 0 until read) {
+                        val s = shortBuf[i].toInt()
+                        byteBuf[i * 2] = (s and 0xFF).toByte()
+                        byteBuf[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                    }
+                    val b64 = Base64.encodeToString(byteBuf, 0, read * 2, Base64.NO_WRAP)
+                    onAudioChunk(b64)
+                } else {
+                    delay(15)
+                }
+            }
+        }
     }
 
     private fun startPlaybackWorker() {

@@ -103,7 +103,7 @@ object AppNotificationManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_UPDATES)
-            .setSmallIcon(R.drawable.ic_worker_logo)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("🚀 Raju Bhai v$versionName Update Ready")
             .setContentText(releaseNotes.ifBlank { "Tap to download & install the latest Raju Bhai update directly." })
             .setStyle(
@@ -145,7 +145,7 @@ object AppNotificationManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
-            .setSmallIcon(R.drawable.ic_worker_logo)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))

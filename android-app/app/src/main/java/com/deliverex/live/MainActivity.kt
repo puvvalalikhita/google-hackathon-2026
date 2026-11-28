@@ -24,6 +24,9 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -72,6 +75,7 @@ import com.deliverex.live.ui.components.WorkerLogoBadge
 import com.deliverex.live.ui.components.createTempCameraUri
 import com.deliverex.live.ui.components.decodeBitmapFromUri
 import com.deliverex.live.update.AppNotificationManager
+import com.deliverex.live.ui.screens.CommercialSaaSScreen
 import com.deliverex.live.ui.screens.InsightsRoiScreen
 import com.deliverex.live.ui.screens.LiveCallScreen
 import com.deliverex.live.ui.screens.ManagerOpsScreen
@@ -226,6 +230,20 @@ fun DeliverExRootApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Snapchat-style OS-level Anti-Screenshot & Anti-Screen-Recording Protection (FLAG_SECURE) in Ops Chat
+    androidx.compose.runtime.DisposableEffect(selectedTab, state.snapShieldEnabled, state.onboardingCompleted) {
+        val activity = context as? android.app.Activity
+        val shouldSecure = state.onboardingCompleted && selectedTab == 1 && state.snapShieldEnabled
+        if (shouldSecure) {
+            activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     LaunchedEffect(triggerUpdateOnLaunch) {
         if (triggerUpdateOnLaunch) {
             vm.downloadAndInstallUpdate(updateUrlFromNotif)
@@ -241,18 +259,31 @@ fun DeliverExRootApp(
         }
     }
 
-    DeliverExTheme(themeKey = state.themeKey) {
+    // Dynamically match Android status bar & nav bar icons to Light or Dark mode
+    androidx.compose.runtime.SideEffect {
+        val act = context as? ComponentActivity
+        act?.enableEdgeToEdge(
+            statusBarStyle = if (state.darkMode) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (state.darkMode) {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            }
+        )
+    }
+
+    DeliverExTheme(themeKey = state.themeKey, darkMode = state.darkMode) {
         val pal = LocalDeliverExPalette.current
         val pendingApprovals = state.erpState.approvals.count { it.status == "PENDING" }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF060A13), Color(0xFF0B1426), Color(0xFF070B14))
-                    )
-                )
+                .background(pal.bgDeep)
         ) {
             if (!state.onboardingCompleted) {
                 LoginScreen(
@@ -278,7 +309,7 @@ fun DeliverExRootApp(
                 LaunchedEffect(state.userRole) {
                     when (state.userRole) {
                         "DRIVER" -> if (selectedTab !in listOf(0, 1)) selectedTab = 0
-                        "MANAGER" -> if (selectedTab !in listOf(2, 3)) selectedTab = 2
+                        "MANAGER" -> if (selectedTab !in listOf(1, 2, 3, 4)) selectedTab = 2
                     }
                 }
 
@@ -288,63 +319,73 @@ fun DeliverExRootApp(
                     topBar = {
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = Color(0xCC09101E),
-                                titleContentColor = Color.White
+                                containerColor = pal.surfaceTopBar,
+                                titleContentColor = pal.textPrimary
                             ),
                             title = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    WorkerLogoBadge(size = 32.dp)
-                                    Spacer(Modifier.width(8.dp))
+                                    WorkerLogoBadge(size = 34.dp)
+                                    Spacer(Modifier.width(10.dp))
                                     Column {
                                         Text(
                                             text = when (state.userRole) {
-                                                "MANAGER" -> "Priya • Manager"
+                                                "MANAGER" -> "Priya Sharma"
                                                 "DEMO" -> "Raju Bhai • Demo"
-                                                else -> "Raju Bhai"
+                                                else -> state.driverName.ifBlank { "Raju Bhai" }
                                             },
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 16.sp
+                                            color = pal.textPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 17.sp
                                         )
                                         Text(
                                             text = when {
-                                                state.backendConnected && state.health.geminiConfigured -> "● Live AI Ready"
-                                                state.backendConnected -> "● Connected"
-                                                else -> "● Practice Mode"
+                                                state.backendConnected -> if (state.userRole == "MANAGER") "● Owner • Online" else "● Live Assistant Ready"
+                                                else -> "● Offline Practice"
                                             },
-                                            color = if (state.backendConnected && state.health.geminiConfigured) pal.success else pal.warning,
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            color = if (state.backendConnected) pal.success else pal.warning,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium
                                         )
                                     }
                                 }
                             },
                             actions = {
+                                IconButton(onClick = { vm.toggleDarkMode() }) {
+                                    Icon(
+                                        imageVector = if (state.darkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                        contentDescription = "Switch Light/Dark Mode",
+                                        tint = pal.primary
+                                    )
+                                }
                                 IconButton(onClick = { vm.refreshFromServer() }) {
-                                    Icon(Icons.Default.Refresh, contentDescription = "Sync", tint = pal.cyan)
+                                    Icon(Icons.Default.Refresh, contentDescription = "Sync", tint = pal.textMuted)
                                 }
                                 IconButton(onClick = { showSettings = true }) {
-                                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = Color.White)
+                                    Icon(Icons.Default.Settings, contentDescription = "Settings", tint = pal.textPrimary)
                                 }
                                 IconButton(onClick = { vm.logout() }) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Switch Account", tint = pal.warning)
+                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Switch Account", tint = pal.textMuted)
                                 }
                             }
                         )
                     },
                     bottomBar = {
-                        NavigationBar(containerColor = Color(0xEE09101E)) {
+                        NavigationBar(
+                            containerColor = pal.surfaceNavBar,
+                            tonalElevation = if (pal.isDark) 0.dp else 4.dp
+                        ) {
                             if (state.userRole == "DRIVER" || state.userRole == "DEMO") {
                                 NavigationBarItem(
                                     selected = selectedTab == 0,
                                     onClick = { selectedTab = 0 },
                                     icon = { Icon(Icons.Default.PhoneInTalk, contentDescription = null) },
-                                    label = { Text("Talk", fontSize = 11.sp) }
+                                    label = { Text("Home", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 )
                                 NavigationBarItem(
                                     selected = selectedTab == 1,
                                     onClick = { selectedTab = 1 },
                                     icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
-                                    label = { Text("Ops Chat", fontSize = 11.sp) }
+                                    label = { Text("Chat", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 )
                             }
                             if (state.userRole == "MANAGER" || state.userRole == "DEMO") {
@@ -362,13 +403,27 @@ fun DeliverExRootApp(
                                             Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
                                         }
                                     },
-                                    label = { Text("Approvals", fontSize = 11.sp) }
+                                    label = { Text("Home", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 )
+                                if (state.userRole == "MANAGER") {
+                                    NavigationBarItem(
+                                        selected = selectedTab == 1,
+                                        onClick = { selectedTab = 1 },
+                                        icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null) },
+                                        label = { Text("Chat", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                    )
+                                }
                                 NavigationBarItem(
                                     selected = selectedTab == 3,
                                     onClick = { selectedTab = 3 },
                                     icon = { Icon(Icons.Default.Analytics, contentDescription = null) },
-                                    label = { Text("Insights", fontSize = 11.sp) }
+                                    label = { Text("Reports", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                )
+                                NavigationBarItem(
+                                    selected = selectedTab == 4,
+                                    onClick = { selectedTab = 4 },
+                                    icon = { Icon(Icons.Default.Business, contentDescription = null) },
+                                    label = { Text("Business", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 )
                             }
                         }
@@ -405,6 +460,15 @@ fun DeliverExRootApp(
                                     state = state,
                                     onToggleVoiceRecord = { withMicPermission { vm.toggleWhatsAppVoiceRecording() } },
                                     onSendWhatsApp = { text, bmp -> vm.sendWhatsAppText(text, bmp) },
+                                    onSendManagerPreset = { preset -> vm.sendManagerPresetAttachment(preset) },
+                                    onSendDocumentUri = { uri -> vm.sendManagerDocument(uri) },
+                                    onPlayOrStopAudio = { msg -> vm.playOrStopVoiceMessage(msg) },
+                                    onOpenAttachment = { msg -> vm.openOrDownloadChatAttachment(msg) },
+                                    onConsumeSnap = { msgId -> vm.consumeSnapMessage(msgId) },
+                                    onToggleSnapShield = { vm.toggleSnapShield() },
+                                    onCycleSnapMode = { vm.cycleSnapMode() },
+                                    onSelectChatChannel = { vm.setOpsChatChannel(it) },
+                                    onStartInAppCall = { withMicPermission { vm.startInAppCall() } },
                                     onOpenProofZoom = { zoomedProofUrl = it }
                                 )
                                 2 -> ManagerOpsScreen(
@@ -420,6 +484,7 @@ fun DeliverExRootApp(
                                     onUnlockOwner = { vm.promptOwnerLogin() },
                                     onExportTallyXml = { vm.exportTallyXml() },
                                     onExportLedgerCsv = { vm.exportLedgerCsv() },
+                                    onDownloadLedgerPdf = { vm.downloadAndShareLedgerPdf() },
                                     onPushLedgerToOps = { vm.pushLedgerToOps() },
                                     onPushReceiptToOps = { title, msg -> vm.pushReceiptToOps(title, msg) }
                                 )
@@ -430,6 +495,25 @@ fun DeliverExRootApp(
                                     onOpenSettings = { showSettings = true },
                                     onCheckUpdate = { vm.checkForAppUpdate(silent = false) },
                                     onTestNotification = { vm.sendTestNotification() }
+                                )
+                                4 -> CommercialSaaSScreen(
+                                    state = state,
+                                    onRefreshCommercial = { vm.refreshCommercialHub() },
+                                    onToggleDemoControls = { vm.toggleDemoControls() },
+                                    onSaveTenantSettings = { name, gstin, vpa, limit, tally, idle, bizType, unitLbl, useCase ->
+                                        vm.saveTenantSettings(name, gstin, vpa, limit, tally, idle, bizType, unitLbl, useCase)
+                                    },
+                                    onAddDeliveryShop = { cid, name, owner, loc, route, phone, bags, bal, credit, notes, lat, lng, mapsUrl ->
+                                        vm.addDeliveryShop(cid, name, owner, loc, route, phone, bags, bal, credit, notes, lat, lng, mapsUrl)
+                                    },
+                                    onImportCustomersCsv = { vm.importCustomersCsv(it) },
+                                    onExportTallyXml = { vm.exportTallyXml() },
+                                    onPushTallyHttp = { vm.pushToTallyHttp(it) },
+                                    onExportEodCsv = { vm.exportEodCsv() },
+                                    onDownloadGstPdf = { vm.downloadAndShareLatestPdf() },
+                                    onDownloadLedgerPdf = { vm.downloadAndShareLedgerPdf() },
+                                    onGenerateUpiLink = { cid, amt -> vm.generateUpiLink(cid, amt) },
+                                    onConfirmUpiPayment = { vm.confirmUpiPayment(it) }
                                 )
                             }
                         }
@@ -482,12 +566,120 @@ fun DeliverExRootApp(
             )
         }
 
+        // WhatsApp-Style Full-App Two-Way In-App Voice Call Overlay (Worker <-> Priya Ma'am)
+        state.activeP2pCall?.let { call ->
+            val myRole = if (state.userRole == "MANAGER") "MANAGER" else "DRIVER"
+            val isIncomingRinging = call.status == "RINGING" && call.calleeRole.equals(myRole, true)
+            val isConnected = call.status == "CONNECTED"
+            val peerName = if (call.callerRole.equals(myRole, true)) call.calleeName else call.callerName
+            val mm = state.p2pCallSeconds / 60
+            val ss = state.p2pCallSeconds % 60
+            val timerStr = String.format("%02d:%02d", mm, ss)
+
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = {},
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                androidx.compose.material3.Surface(
+                    modifier = Modifier.fillMaxWidth().padding(20.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp),
+                    color = pal.surfaceGlass,
+                    shadowElevation = 8.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.5.dp,
+                        if (isConnected) pal.success else pal.primary
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        StatusPill(
+                            text = when {
+                                isConnected -> "🟢 LIVE IN-APP CALL • $timerStr"
+                                isIncomingRinging -> "📞 INCOMING IN-APP CALL"
+                                else -> "📞 RINGING..."
+                            },
+                            color = if (isConnected) pal.success else pal.primary
+                        )
+                        WorkerLogoBadge(size = 64.dp)
+                        Text(peerName, color = pal.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                        Text(
+                            text = when {
+                                isConnected -> "End-to-end live voice inside Raju Bhai Messaging"
+                                isIncomingRinging -> "${call.callerName} is calling you directly in Chat"
+                                else -> "Waiting for $peerName to pick up..."
+                            },
+                            color = pal.textMuted,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.padding(top = 4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (isIncomingRinging) {
+                                androidx.compose.material3.Button(
+                                    onClick = { vm.endInAppCall("declined") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("❌ Decline", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                }
+                                androidx.compose.material3.Button(
+                                    onClick = { withMicPermission { vm.acceptIncomingP2pCall() } },
+                                    modifier = Modifier.weight(1f),
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.success),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("📞 Pick Up", fontWeight = FontWeight.ExtraBold, color = Color(0xFF041016))
+                                }
+                            } else if (isConnected) {
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = { vm.toggleP2pMute() },
+                                    modifier = Modifier.weight(1f),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(
+                                        if (state.p2pCallMuted) "🎙️ Unmute" else "🔇 Mute",
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                                androidx.compose.material3.Button(
+                                    onClick = { vm.endInAppCall("ended") },
+                                    modifier = Modifier.weight(1f),
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("📵 Hang Up", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                }
+                            } else {
+                                androidx.compose.material3.Button(
+                                    onClick = { vm.endInAppCall("ended") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("📵 Cancel Call", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (showSettings) {
             ServerAndPrivacyDialog(
                 currentUrl = state.baseUrl,
                 currentDriverName = state.driverName,
                 offlineDemoMode = state.isOfflineDemo,
                 activeThemeKey = state.themeKey,
+                darkMode = state.darkMode,
+                onToggleDarkMode = { vm.toggleDarkMode() },
                 onSelectTheme = { vm.setTheme(it) },
                 onSave = { url, driver, offline ->
                     vm.updateServerSettings(url, driver, offline)

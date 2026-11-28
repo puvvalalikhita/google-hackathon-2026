@@ -77,16 +77,35 @@ let seenWaMsgIds = new Set();
 let waInitialized = false;
 let waSending = false;
 
-// Theme Palettes (All Color Schemes + Royal Gold Default)
+// Theme Palettes (6 Curated Android v2.4.2 Themes + Legacy Keys)
 const THEME_PALETTES = {
-  gold: { name: "Gold", primary: "#fbbf24", secondary: "#fde68a", tertiary: "#f59e0b", danger: "#fb7185", barTarget: "rgba(251, 191, 36, 0.28)", areaFillTop: "rgba(251, 191, 36, 0.45)" },
-  emerald: { name: "Emerald", primary: "#10b981", secondary: "#38bdf8", tertiary: "#818cf8", danger: "#f43f5e", barTarget: "rgba(56, 189, 248, 0.28)", areaFillTop: "rgba(56, 189, 248, 0.42)" },
-  sapphire: { name: "Sapphire", primary: "#60a5fa", secondary: "#a78bfa", tertiary: "#22d3ee", danger: "#fb7185", barTarget: "rgba(167, 139, 250, 0.28)", areaFillTop: "rgba(96, 165, 250, 0.44)" },
+  khatabook: { name: "Daylight Pro", primary: "#2563eb", secondary: "#60a5fa", tertiary: "#10b981", danger: "#e11d48", barTarget: "rgba(37, 99, 235, 0.25)", areaFillTop: "rgba(37, 99, 235, 0.35)" },
+  whatsapp: { name: "WhatsApp", primary: "#10b981", secondary: "#34d399", tertiary: "#06b6d4", danger: "#e11d48", barTarget: "rgba(16, 185, 129, 0.25)", areaFillTop: "rgba(16, 185, 129, 0.38)" },
+  phonepe: { name: "PhonePe Royal", primary: "#7c3aed", secondary: "#a78bfa", tertiary: "#ec4899", danger: "#e11d48", barTarget: "rgba(124, 58, 237, 0.25)", areaFillTop: "rgba(124, 58, 237, 0.38)" },
+  ocean: { name: "Ocean Blue", primary: "#0284c7", secondary: "#38bdf8", tertiary: "#2563eb", danger: "#e11d48", barTarget: "rgba(2, 132, 199, 0.25)", areaFillTop: "rgba(2, 132, 199, 0.38)" },
+  gold: { name: "Royal Gold", primary: "#f59e0b", secondary: "#fbbf24", tertiary: "#d97706", danger: "#e11d48", barTarget: "rgba(245, 158, 11, 0.28)", areaFillTop: "rgba(251, 191, 36, 0.40)" },
+  saffron: { name: "Saffron Warm", primary: "#ea580c", secondary: "#fb923c", tertiary: "#f59e0b", danger: "#e11d48", barTarget: "rgba(234, 88, 12, 0.28)", areaFillTop: "rgba(249, 115, 22, 0.40)" },
+  emerald: { name: "WhatsApp", primary: "#10b981", secondary: "#38bdf8", tertiary: "#818cf8", danger: "#f43f5e", barTarget: "rgba(56, 189, 248, 0.28)", areaFillTop: "rgba(56, 189, 248, 0.42)" },
+  sapphire: { name: "Ocean Blue", primary: "#60a5fa", secondary: "#a78bfa", tertiary: "#22d3ee", danger: "#fb7185", barTarget: "rgba(167, 139, 250, 0.28)", areaFillTop: "rgba(96, 165, 250, 0.44)" },
   ruby: { name: "Ruby", primary: "#fb7185", secondary: "#f472b6", tertiary: "#fb923c", danger: "#facc15", barTarget: "rgba(244, 114, 182, 0.28)", areaFillTop: "rgba(244, 63, 94, 0.44)" },
   platinum: { name: "Platinum", primary: "#e2e8f0", secondary: "#7dd3fc", tertiary: "#94a3b8", danger: "#fb7185", barTarget: "rgba(125, 211, 252, 0.28)", areaFillTop: "rgba(226, 232, 240, 0.4)" },
-  sunset: { name: "Sunset", primary: "#fb923c", secondary: "#fbbf24", tertiary: "#fb7185", danger: "#f43f5e", barTarget: "rgba(251, 191, 36, 0.28)", areaFillTop: "rgba(249, 115, 22, 0.45)" },
+  sunset: { name: "Saffron Warm", primary: "#fb923c", secondary: "#fbbf24", tertiary: "#fb7185", danger: "#f43f5e", barTarget: "rgba(251, 191, 36, 0.28)", areaFillTop: "rgba(249, 115, 22, 0.45)" },
 };
-let activeColorTheme = "gold";
+let activeColorTheme = "khatabook";
+let isWebLightMode = false;
+
+function applyWebDarkMode(light) {
+  isWebLightMode = Boolean(light);
+  document.documentElement.classList.toggle("light-mode", isWebLightMode);
+  document.documentElement.classList.toggle("dark", !isWebLightMode);
+  try { localStorage.setItem("deliverex_light_mode", isWebLightMode ? "1" : "0"); } catch {}
+  const btn = document.getElementById("webThemeModeBtn");
+  if (btn) btn.textContent = isWebLightMode ? "🌙 Dark" : "☀️ Light";
+}
+
+function toggleWebDarkMode() {
+  applyWebDarkMode(!isWebLightMode);
+}
 
 function getThemePalette() {
   return THEME_PALETTES[activeColorTheme] || THEME_PALETTES.gold;
@@ -131,9 +150,12 @@ function setColorTheme(themeKey) {
 async function initApp() {
   try {
     const savedTheme = localStorage.getItem("deliverex_theme");
-    setColorTheme(savedTheme && THEME_PALETTES[savedTheme] ? savedTheme : "gold");
+    setColorTheme(savedTheme && THEME_PALETTES[savedTheme] ? savedTheme : "khatabook");
+    const savedLight = localStorage.getItem("deliverex_light_mode");
+    applyWebDarkMode(savedLight === null ? true : savedLight === "1");
   } catch {
-    setColorTheme("gold");
+    setColorTheme("khatabook");
+    applyWebDarkMode(true);
   }
   init4DTiles();
   initChartTooltips();
@@ -370,9 +392,11 @@ function switchMainView(view) {
   const ops = document.getElementById("opsView");
   const roles = document.getElementById("rolesView");
   const ins = document.getElementById("insightsView");
+  const comm = document.getElementById("commercialView");
   const bOps = document.getElementById("viewOpsBtn");
   const bRoles = document.getElementById("viewRolesBtn");
   const bIns = document.getElementById("viewInsightsBtn");
+  const bComm = document.getElementById("viewCommercialBtn");
 
   const activeCls = "btn-tactile w-full text-left flex items-center gap-2.5 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-300 to-amber-500 text-slate-950";
   const idleCls = "w-full text-left flex items-center gap-2.5 min-h-[44px] px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/10 transition";
@@ -380,12 +404,15 @@ function switchMainView(view) {
   ops?.classList.toggle("hidden", view !== "ops");
   roles?.classList.toggle("hidden", view !== "roles");
   ins?.classList.toggle("hidden", view !== "insights");
+  comm?.classList.toggle("hidden", view !== "commercial");
 
   if (bOps) bOps.className = view === "ops" ? activeCls : idleCls;
   if (bRoles) bRoles.className = view === "roles" ? activeCls : idleCls;
   if (bIns) bIns.className = view === "insights" ? activeCls : idleCls;
+  if (bComm) bComm.className = view === "commercial" ? activeCls : idleCls;
 
   if (view === "roles") updateRoleStatusDashboard();
+  if (view === "commercial" && typeof refreshCommercialHub === "function") refreshCommercialHub();
 }
 
 function switchDriverTab(tab) {
@@ -457,7 +484,16 @@ async function startLiveCall() {
   pushAgentAction("CALL STARTED", "Audio bridge opened on Route-4 handset.", "cyan");
 
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  ws = new WebSocket(`${proto}//${location.host}/ws/live-call`);
+  const workerName = (document.getElementById("workerNameInput")?.value || "Raju Kumar").trim() || "Raju Kumar";
+  const langSelect = document.getElementById("voiceLangSelect");
+  const langMap = {
+    auto: "Hinglish", en: "English", hinglish: "Hinglish", hi: "हिंदी",
+    tanglish: "Tanglish", ta: "தமிழ்", tenglish: "తెలుగు", te: "తెలుగు",
+    mr: "मराठी", gu: "ગુજરાતી", kn: "ಕನ್ನಡ", bn: "বাংলা",
+  };
+  const selectedLang = langMap[langSelect?.value || "auto"] || "Hinglish";
+  const wsQs = `driver_name=${encodeURIComponent(workerName)}&lang=${encodeURIComponent(selectedLang)}`;
+  ws = new WebSocket(`${proto}//${location.host}/ws/live-call?${wsQs}`);
 
   ws.onmessage = (evt) => handleServerEvent(JSON.parse(evt.data));
   ws.onerror = () => {
@@ -783,6 +819,10 @@ const LANG_META = {
   ta: { label: "Tamil (TA)", sr: "ta-IN", tts: "Tamil (TA)", short: "தமிழ்" },
   tenglish: { label: "Tenglish (TE+EN)", sr: "en-IN", tts: "Tenglish (TE+EN)", short: "Tenglish" },
   te: { label: "Telugu (TE)", sr: "te-IN", tts: "Telugu (TE)", short: "తెలుగు" },
+  mr: { label: "Marathi (MR)", sr: "mr-IN", tts: "Marathi (MR)", short: "मराठी" },
+  gu: { label: "Gujarati (GU)", sr: "gu-IN", tts: "Gujarati (GU)", short: "ગુજરાતી" },
+  kn: { label: "Kannada (KN)", sr: "kn-IN", tts: "Kannada (KN)", short: "ಕನ್ನಡ" },
+  bn: { label: "Bengali (BN)", sr: "bn-IN", tts: "Bengali (BN)", short: "বাংলা" },
 };
 const LANG_GREETINGS = {
   en: "Hi Raju! DeliverEx Live here — which shop did you just deliver to?",
@@ -792,6 +832,10 @@ const LANG_GREETINGS = {
   ta: "வணக்கம் அண்ணா! DeliverEx Live தயார் — எந்த கடையில டெலிவரி ஆச்சுன்னு சொல்லுங்க.",
   tenglish: "Namaskaram anna! DeliverEx Live ready — e shop lo delivery ayyindo cheppandi.",
   te: "నమస్కారం అన్నా! DeliverEx Live సిద్ధంగా ఉంది — ఏ షాప్‌లో డెలివరీ అయిందో చెప్పండి.",
+  mr: "नमस्कार राजू भाऊ! DeliverEx Live तयार आहे — कोणत्या दुकानात डिलिव्हरी झाली?",
+  gu: "નમસ્તે રાજુ ભાઈ! DeliverEx Live તૈયાર છે — કઈ દુકાન પર ડિલિવરી થઈ?",
+  kn: "ನಮಸ್ಕಾರ ರಾಜು ಅಣ್ಣ! DeliverEx Live ರೆಡಿ — ಯಾವ ಅಂಗಡಿಗೆ ಡೆಲಿವರಿ ಆಯ್ತು?",
+  bn: "নমস্কার রাজু ভাই! DeliverEx Live তৈরি — কোন দোকানে ডেলিভারি হলো?",
 };
 let sessionLangCode = "hinglish";
 

@@ -11,14 +11,19 @@ import androidx.lifecycle.viewModelScope
 import com.deliverex.live.audio.LiveAudioEngine
 import com.deliverex.live.data.local.OfflineDemoEngine
 import com.deliverex.live.data.local.ServerPreferences
+import com.deliverex.live.data.model.EodReconciliationResponse
 import com.deliverex.live.data.model.ErpState
 import com.deliverex.live.data.model.FrontlineGuidance
 import com.deliverex.live.data.model.GoLiveCheckResponse
 import com.deliverex.live.data.model.HealthResponse
 import com.deliverex.live.data.model.PolicyItem
 import com.deliverex.live.data.model.ReceiptItem
+import com.deliverex.live.data.model.TenantSettings
+import com.deliverex.live.data.model.TenantUser
 import com.deliverex.live.data.model.ToolLogEntry
 import com.deliverex.live.data.model.TranscriptMessage
+import com.deliverex.live.data.model.UpiLinkResponse
+import com.deliverex.live.data.model.UsageSummary
 import com.deliverex.live.data.remote.DeliverExApiClient
 import com.deliverex.live.data.remote.LiveCallWebSocketClient
 import com.deliverex.live.data.remote.LiveWsEvent
@@ -49,7 +54,8 @@ data class RoiCalculation(
 
 data class DeliverExUiState(
     val baseUrl: String = "",
-    val themeKey: String = "gold",
+    val themeKey: String = "khatabook",
+    val darkMode: Boolean = false,
     val driverName: String = "Raju Kumar",
     val activeStore: String = "Krishna Hardware",
     val backendConnected: Boolean = false,
@@ -76,6 +82,13 @@ data class DeliverExUiState(
     val ledgerQuery: String = "",
     val waRecording: Boolean = false,
     val waSending: Boolean = false,
+    val opsChatChannel: String = "DIRECT", // DIRECT (Priya <-> Worker) | AI (Worker private AI)
+    val snapShieldEnabled: Boolean = true,
+    val snapMode: String = "NORMAL", // NORMAL | VIEW_ONCE | VANISH_60S
+    val playingAudioMsgId: String? = null,
+    val activeP2pCall: com.deliverex.live.data.model.ActiveP2pCall? = null,
+    val p2pCallSeconds: Int = 0,
+    val p2pCallMuted: Boolean = false,
     val roi: RoiCalculation = RoiCalculation(),
     val ownerAuthenticated: Boolean = false,
     val ownerAuthEnforced: Boolean = false,
@@ -93,6 +106,12 @@ data class DeliverExUiState(
     val availableUpdate: com.deliverex.live.update.AppUpdateInfo? = null,
     val updateDownloadProgress: Int? = null,
     val checkingUpdate: Boolean = false,
+    val tenantSettings: TenantSettings = TenantSettings(),
+    val tenantUsers: List<TenantUser> = emptyList(),
+    val eodReconciliation: EodReconciliationResponse? = null,
+    val usageSummary: UsageSummary = UsageSummary(),
+    val lastUpiLink: UpiLinkResponse? = null,
+    val tallyPushStatus: String? = null,
     val toastMessage: String? = null,
     val isRefreshing: Boolean = false
 )
@@ -105,13 +124,15 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         ownerTokenProvider = { prefs.ownerToken }
     )
     private var pendingOwnerAction: (() -> Unit)? = null
-    private val wsClient = LiveCallWebSocketClient(apiClient.httpClient, apiClient.json)
+    private val wsClient = LiveCallWebSocketClient(apiClient.wsHttpClient, apiClient.json)
+    private val p2pCallClient = com.deliverex.live.data.remote.P2pCallWebSocketClient(apiClient.wsHttpClient, apiClient.json)
     private val audioEngine = LiveAudioEngine(application)
 
     private val _uiState = MutableStateFlow(
         DeliverExUiState(
             baseUrl = prefs.baseUrl,
             themeKey = prefs.themeKey,
+            darkMode = prefs.darkMode,
             driverName = prefs.driverName,
             activeStore = prefs.activeStore,
             userRole = prefs.userRole,
@@ -125,8 +146,12 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<DeliverExUiState> = _uiState.asStateFlow()
 
     private var callTimerJob: Job? = null
+    private var p2pTimerJob: Job? = null
+    private var p2pPollJob: Job? = null
+    private var lastRungCallId: String? = null
     private var openStreamBubbleId: String? = null
     private var openStreamRole: String? = null
+    private var chatMediaPlayer: android.media.MediaPlayer? = null
 
     init {
         com.deliverex.live.update.AppNotificationManager.ensureChannels(application)
@@ -137,6 +162,180 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         )
         refreshFromServer()
         checkForAppUpdate(silent = true)
+        startP2pCallPoller()
+    }
+
+    private fun myP2pRole(): String = if (_uiState.value.userRole == "MANAGER") "MANAGER" else "DRIVER"
+
+    private fun startP2pCallPoller() {
+        p2pPollJob?.cancel()
+        p2pPollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(2500)
+                if (!_uiState.value.onboardingCompleted || prefs.offlineDemoMode) continue
+                val remoteCall = runCatching { apiClient.fetchActiveP2pCall() }.getOrNull()
+                val current = _uiState.value.activeP2pCall
+                val myRole = myP2pRole()
+                if (remoteCall != null && (remoteCall.status == "RINGING" || remoteCall.status == "CONNECTED")) {
+                    val isForMe = remoteCall.calleeRole.equals(myRole, true) || remoteCall.callerRole.equals(myRole, true)
+                    if (isForMe) {
+                        if (remoteCall.status == "RINGING" && remoteCall.calleeRole.equals(myRole, true) && lastRungCallId != remoteCall.callId) {
+                            lastRungCallId = remoteCall.callId
+                            com.deliverex.live.update.AppNotificationManager.playInAppChime(getApplication())
+                            com.deliverex.live.update.AppNotificationManager.notifyOpsAlert(
+                                context = getApplication(),
+                                title = "📞 Incoming Call: ${remoteCall.callerName}",
+                                message = "Tap to pick up in-app voice call!"
+                            )
+                        }
+                        if (current == null || current.callId != remoteCall.callId || current.status != remoteCall.status) {
+                            _uiState.update { it.copy(activeP2pCall = remoteCall) }
+                            if (remoteCall.status == "CONNECTED" && current?.status != "CONNECTED") {
+                                beginFullDuplexP2pAudio(remoteCall)
+                            }
+                        }
+                    }
+                } else if (current != null && (current.status == "RINGING" || current.status == "CONNECTED")) {
+                    cleanupP2pCallLocal("Call ended")
+                }
+            }
+        }
+    }
+
+    fun setOpsChatChannel(channel: String) {
+        _uiState.update { it.copy(opsChatChannel = channel) }
+    }
+
+    fun startInAppCall() {
+        viewModelScope.launch {
+            if (prefs.offlineDemoMode || !_uiState.value.backendConnected) {
+                _uiState.update { it.copy(toastMessage = "Connect to internet to place in-app voice call") }
+                return@launch
+            }
+            stopLiveCall()
+            stopVoiceMessagePlayback()
+            val isMgr = _uiState.value.userRole == "MANAGER"
+            val callerRole = if (isMgr) "MANAGER" else "DRIVER"
+            val callerName = if (isMgr) _uiState.value.ownerActor.ifBlank { "Priya Sharma" } else _uiState.value.driverName.ifBlank { "Raju Kumar" }
+            val calleeRole = if (isMgr) "DRIVER" else "MANAGER"
+            val calleeName = if (isMgr) _uiState.value.driverName.ifBlank { "Raju Kumar" } else "Priya Ma'am"
+
+            runCatching {
+                apiClient.initiateP2pCall(callerRole, callerName, calleeRole, calleeName)
+            }.onSuccess { call ->
+                lastRungCallId = call.callId
+                _uiState.update {
+                    it.copy(
+                        activeP2pCall = call,
+                        p2pCallSeconds = 0,
+                        p2pCallMuted = false,
+                        toastMessage = "📞 Calling $calleeName..."
+                    )
+                }
+                connectP2pSocket(call, callerRole)
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = "Call failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun acceptIncomingP2pCall() {
+        val call = _uiState.value.activeP2pCall ?: return
+        viewModelScope.launch {
+            stopLiveCall()
+            stopVoiceMessagePlayback()
+            val myRole = myP2pRole()
+            val acceptor = if (myRole == "MANAGER") _uiState.value.ownerActor.ifBlank { "Priya Sharma" } else _uiState.value.driverName.ifBlank { "Raju Kumar" }
+            runCatching { apiClient.acceptP2pCall(call.callId, acceptor) }
+                .onSuccess { accepted ->
+                    _uiState.update { it.copy(activeP2pCall = accepted, p2pCallSeconds = 0, p2pCallMuted = false) }
+                    connectP2pSocket(accepted, myRole)
+                    beginFullDuplexP2pAudio(accepted)
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(activeP2pCall = null, toastMessage = "Call no longer active: ${err.message}") }
+                }
+        }
+    }
+
+    fun endInAppCall(reason: String = "ended") {
+        val call = _uiState.value.activeP2pCall
+        val actor = if (_uiState.value.userRole == "MANAGER") _uiState.value.ownerActor else _uiState.value.driverName
+        cleanupP2pCallLocal(if (reason == "declined") "📵 Call declined" else "📵 Call ended")
+        if (call != null) {
+            viewModelScope.launch {
+                runCatching { apiClient.endP2pCall(call.callId, actor, reason) }
+                refreshFromServer()
+            }
+        }
+    }
+
+    fun toggleP2pMute() {
+        val next = !_uiState.value.p2pCallMuted
+        _uiState.update { it.copy(p2pCallMuted = next) }
+        p2pCallClient.sendMuteState(next)
+    }
+
+    private fun connectP2pSocket(call: com.deliverex.live.data.model.ActiveP2pCall, role: String) {
+        p2pCallClient.connect(
+            baseUrl = prefs.baseUrl,
+            callId = call.callId,
+            role = role,
+            onEvent = { evt ->
+                when (evt) {
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.AudioChunk -> {
+                        audioEngine.enqueuePcm16k(evt.base64Pcm16k)
+                    }
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.CallAccepted -> {
+                        _uiState.update { it.copy(activeP2pCall = evt.call, toastMessage = "🟢 Call connected!") }
+                        beginFullDuplexP2pAudio(evt.call)
+                    }
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.CallEnded -> {
+                        cleanupP2pCallLocal("📵 Call ended")
+                        refreshFromServer()
+                    }
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.PeerMuted -> {
+                        _uiState.update { it.copy(toastMessage = if (evt.muted) "🔇 Other side muted" else "🎙️ Other side unmuted") }
+                    }
+                    else -> Unit
+                }
+            }
+        )
+    }
+
+    private fun beginFullDuplexP2pAudio(call: com.deliverex.live.data.model.ActiveP2pCall) {
+        p2pTimerJob?.cancel()
+        p2pTimerJob = viewModelScope.launch {
+            while (isActive && _uiState.value.activeP2pCall?.status == "CONNECTED") {
+                delay(1000)
+                _uiState.update { it.copy(p2pCallSeconds = it.p2pCallSeconds + 1) }
+            }
+        }
+        audioEngine.startP2pMicCapture(
+            onAudioChunk = { b64 ->
+                if (!_uiState.value.p2pCallMuted) {
+                    p2pCallClient.sendAudioChunk(b64)
+                }
+            },
+            onError = { err ->
+                _uiState.update { it.copy(toastMessage = err) }
+            }
+        )
+    }
+
+    private fun cleanupP2pCallLocal(msg: String?) {
+        p2pTimerJob?.cancel()
+        p2pCallClient.disconnect()
+        audioEngine.stopMicCapture()
+        audioEngine.stopP2pPlayback()
+        _uiState.update {
+            it.copy(
+                activeP2pCall = null,
+                p2pCallSeconds = 0,
+                p2pCallMuted = false,
+                toastMessage = msg ?: it.toastMessage
+            )
+        }
     }
 
     fun pushLedgerToOps() {
@@ -274,6 +473,8 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                         health = health,
                         erpState = env.state,
                         policies = env.policies,
+                        tenantSettings = env.tenant ?: it.tenantSettings,
+                        usageSummary = env.usage ?: it.usageSummary,
                         goLiveCheck = goLive,
                         latestReceipt = env.state.receipts.firstOrNull(),
                         ownerAuthenticated = authSession?.tokenValid == true,
@@ -320,6 +521,12 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
     fun setTheme(themeKey: String) {
         prefs.themeKey = themeKey
         _uiState.update { it.copy(themeKey = themeKey) }
+    }
+
+    fun toggleDarkMode() {
+        val next = !_uiState.value.darkMode
+        prefs.darkMode = next
+        _uiState.update { it.copy(darkMode = next) }
     }
 
     fun setActiveStore(storeName: String) {
@@ -751,55 +958,99 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private val inFlightApprovals = mutableSetOf<String>()
+
     fun decideApproval(approvalId: String, decision: String) {
+        if (!inFlightApprovals.add(approvalId)) return
         viewModelScope.launch {
-            if (_uiState.value.backendConnected && !prefs.offlineDemoMode) {
-                runCatching { apiClient.decideApproval(approvalId, decision) }
-                    .onSuccess { res ->
-                        _uiState.update {
-                            it.copy(
-                                erpState = res.state,
-                                latestReceipt = res.receipt ?: it.latestReceipt,
-                                toastMessage = "Priya $decision ${res.approval.customerName}"
+            try {
+                if (_uiState.value.backendConnected && !prefs.offlineDemoMode) {
+                    runCatching { apiClient.decideApproval(approvalId, decision) }
+                        .onSuccess { res ->
+                            _uiState.update {
+                                it.copy(
+                                    erpState = res.state,
+                                    latestReceipt = res.receipt ?: it.latestReceipt,
+                                    toastMessage = "Priya $decision ${res.approval.customerName}"
+                                )
+                            }
+                            com.deliverex.live.update.AppNotificationManager.notifyOpsAlert(
+                                context = getApplication(),
+                                title = if (decision == "APPROVED") "✅ Approved — ${res.approval.customerName}" else "📋 Approval $decision",
+                                message = if (res.receipt != null) "Official receipt is ready to share!" else "Priya updated approval for ${res.approval.customerName}."
                             )
+                            if (decision == "APPROVED") {
+                                audioEngine.speakTts("Badhiya khabar Raju bhai! Priya ma'am ne ${res.approval.customerName} ka approval de diya hai aur receipt bhej di gayi hai.")
+                            }
                         }
-                        com.deliverex.live.update.AppNotificationManager.notifyOpsAlert(
-                            context = getApplication(),
-                            title = if (decision == "APPROVED") "✅ Approved — ${res.approval.customerName}" else "📋 Approval $decision",
-                            message = if (res.receipt != null) "Official WhatsApp receipt is ready to share!" else "Priya updated approval for ${res.approval.customerName}."
+                        .onFailure { err ->
+                            val msg = err.message.orEmpty()
+                            when {
+                                err is OwnerAuthRequiredException -> promptOwnerLogin { decideApproval(approvalId, decision) }
+                                msg.contains("already", ignoreCase = true) -> {
+                                    refreshFromServer()
+                                    _uiState.update { it.copy(toastMessage = "✅ Already decided — synced latest status") }
+                                }
+                                else -> _uiState.update { it.copy(toastMessage = "Approval error: $msg") }
+                            }
+                        }
+                } else {
+                    val res = offlineEngine.decideApproval(approvalId, decision)
+                    _uiState.update {
+                        it.copy(
+                            erpState = res.state,
+                            latestReceipt = res.receipt ?: it.latestReceipt,
+                            toastMessage = "Priya $decision ${res.approval.customerName}"
                         )
-                        if (decision == "APPROVED") {
-                            audioEngine.speakTts("Badhiya khabar Raju bhai! Priya ma'am ne ${res.approval.customerName} ka approval de diya hai aur WhatsApp receipt bhej di gayi hai.")
-                        }
                     }
-                    .onFailure { err ->
-                        if (err is OwnerAuthRequiredException) {
-                            promptOwnerLogin { decideApproval(approvalId, decision) }
-                        } else {
-                            _uiState.update { it.copy(toastMessage = "Approval error: ${err.message}") }
-                        }
+                    if (decision == "APPROVED") {
+                        audioEngine.speakTts("Badhiya khabar Raju bhai! Priya ma'am ne approval de diya hai aur receipt bhej di gayi hai.")
                     }
-            } else {
-                val res = offlineEngine.decideApproval(approvalId, decision)
-                _uiState.update {
-                    it.copy(
-                        erpState = res.state,
-                        latestReceipt = res.receipt ?: it.latestReceipt,
-                        toastMessage = "Priya $decision ${res.approval.customerName}"
-                    )
                 }
-                if (decision == "APPROVED") {
-                    audioEngine.speakTts("Badhiya khabar Raju bhai! Priya ma'am ne approval de diya hai aur WhatsApp receipt bhej di gayi hai.")
-                }
+            } finally {
+                inFlightApprovals.remove(approvalId)
             }
         }
     }
 
+    fun toggleSnapShield() {
+        _uiState.update {
+            val next = !it.snapShieldEnabled
+            it.copy(
+                snapShieldEnabled = next,
+                toastMessage = if (next) "🔒 Snap Shield ON — Screenshots & screen recording blocked in Ops Chat" else "🔓 Snap Shield paused"
+            )
+        }
+    }
+
+    fun cycleSnapMode() {
+        _uiState.update {
+            val next = when (it.snapMode) {
+                "NORMAL" -> "VIEW_ONCE"
+                "VIEW_ONCE" -> "VANISH_60S"
+                else -> "NORMAL"
+            }
+            val label = when (next) {
+                "VIEW_ONCE" -> "🔥 View-Once mode active (next message self-destructs after opening)"
+                "VANISH_60S" -> "⏱️ 60s Disappearing mode active (Snapchat timer)"
+                else -> "🔓 Standard Ops Chat mode"
+            }
+            it.copy(snapMode = next, toastMessage = label)
+        }
+    }
+
+    private fun currentSnapFlags(): Pair<Boolean, Int> = when (_uiState.value.snapMode) {
+        "VIEW_ONCE" -> true to 0
+        "VANISH_60S" -> false to 60
+        else -> false to 0
+    }
+
     fun toggleWhatsAppVoiceRecording() {
         if (!_uiState.value.waRecording) {
+            stopVoiceMessagePlayback()
             audioEngine.startWhatsAppRecording()
                 .onSuccess {
-                    _uiState.update { it.copy(waRecording = true, toastMessage = "Recording WhatsApp voice note...") }
+                    _uiState.update { it.copy(waRecording = true, toastMessage = "🎙️ Recording voice message (speak in any language)...") }
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(toastMessage = "Mic unavailable: ${err.message}") }
@@ -810,14 +1061,29 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             if (file != null) {
                 viewModelScope.launch {
                     _uiState.update { it.copy(waSending = true) }
+                    val (viewOnce, disappearSec) = currentSnapFlags()
+                    val isManager = _uiState.value.userRole == "MANAGER"
+                    val isDirectChannel = isManager || _uiState.value.opsChatChannel == "DIRECT"
                     if (_uiState.value.backendConnected && !prefs.offlineDemoMode) {
                         runCatching {
-                            apiClient.uploadWhatsAppVoiceNote(
-                                audioFile = file,
-                                text = null,
-                                activeStore = _uiState.value.activeStore,
-                                driverName = _uiState.value.driverName
-                            )
+                            if (isDirectChannel) {
+                                apiClient.sendDirectChatMessage(
+                                    senderRole = if (isManager) "MANAGER" else "DRIVER",
+                                    senderName = if (isManager) _uiState.value.ownerActor.ifBlank { "Priya Sharma (Owner)" } else _uiState.value.driverName,
+                                    audioFile = file,
+                                    viewOnce = viewOnce,
+                                    disappearSec = disappearSec
+                                )
+                            } else {
+                                apiClient.uploadWhatsAppVoiceNote(
+                                    audioFile = file,
+                                    text = null,
+                                    activeStore = _uiState.value.activeStore,
+                                    driverName = _uiState.value.driverName,
+                                    viewOnce = viewOnce,
+                                    disappearSec = disappearSec
+                                )
+                            }
                         }.onSuccess { obj ->
                             val newState = obj["state"]?.let {
                                 runCatching { apiClient.json.decodeFromJsonElement(ErpState.serializer(), it) }.getOrNull()
@@ -825,15 +1091,21 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                             _uiState.update {
                                 it.copy(
                                     erpState = newState ?: it.erpState,
-                                    waSending = false
+                                    waSending = false,
+                                    toastMessage = when {
+                                        isManager -> "🎙️ Voice note sent to worker!"
+                                        isDirectChannel -> "🎙️ Voice note sent directly to Priya Ma'am!"
+                                        else -> "🎙️ AI transcribed & tallied your update!"
+                                    }
                                 )
                             }
+                            com.deliverex.live.update.AppNotificationManager.playInAppChime(getApplication())
                         }.onFailure { err ->
                             _uiState.update { it.copy(waSending = false, toastMessage = "Voice note upload failed: ${err.message}") }
                         }
                     } else {
                         val state = offlineEngine.sendWhatsAppTurn(
-                            "🎤 [Voice Note] ${_uiState.value.activeStore} pe delivery complete, cash collected.",
+                            "🎤 [Voice Note] ${_uiState.value.activeStore} update",
                             _uiState.value.driverName,
                             _uiState.value.activeStore
                         )
@@ -851,24 +1123,43 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             _uiState.update { it.copy(waSending = true) }
-            val imageDataUrl = imageBitmap?.let { bmp ->
+            val (viewOnce, disappearSec) = currentSnapFlags()
+            val isManager = _uiState.value.userRole == "MANAGER"
+            val isDirectChannel = isManager || _uiState.value.opsChatChannel == "DIRECT"
+            val imageBytes = imageBitmap?.let { bmp ->
                 withContext(Dispatchers.Default) {
-                    val scaled = Bitmap.createScaledBitmap(bmp, 640, (bmp.height * 640f / bmp.width.coerceAtLeast(1)).toInt().coerceAtLeast(360), true)
+                    val scaled = Bitmap.createScaledBitmap(bmp, 720, (bmp.height * 720f / bmp.width.coerceAtLeast(1)).toInt().coerceAtLeast(360), true)
                     val out = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
-                    "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                    out.toByteArray()
                 }
             }
+            val imageDataUrl = imageBytes?.let { "data:image/jpeg;base64," + Base64.encodeToString(it, Base64.NO_WRAP) }
 
             if (_uiState.value.backendConnected && !prefs.offlineDemoMode) {
                 runCatching {
-                    apiClient.uploadWhatsAppVoiceNote(
-                        audioFile = null,
-                        text = clean.ifBlank { "${_uiState.value.activeStore} ke damaged bags ki photo proof" },
-                        imageDataUrl = imageDataUrl,
-                        activeStore = _uiState.value.activeStore,
-                        driverName = _uiState.value.driverName
-                    )
+                    if (isDirectChannel) {
+                        apiClient.sendDirectChatMessage(
+                            senderRole = if (isManager) "MANAGER" else "DRIVER",
+                            senderName = if (isManager) _uiState.value.ownerActor.ifBlank { "Priya Sharma (Owner)" } else _uiState.value.driverName,
+                            text = clean.ifBlank { null },
+                            documentBytes = imageBytes,
+                            documentName = if (imageBytes != null) "Photo_${System.currentTimeMillis()}.jpg" else null,
+                            documentMime = "image/jpeg",
+                            viewOnce = viewOnce,
+                            disappearSec = disappearSec
+                        )
+                    } else {
+                        apiClient.uploadWhatsAppVoiceNote(
+                            audioFile = null,
+                            text = clean.ifBlank { "${_uiState.value.activeStore} ke damaged bags ki photo proof" },
+                            imageDataUrl = imageDataUrl,
+                            activeStore = _uiState.value.activeStore,
+                            driverName = _uiState.value.driverName,
+                            viewOnce = viewOnce,
+                            disappearSec = disappearSec
+                        )
+                    }
                 }.onSuccess { obj ->
                     val newState = obj["state"]?.let {
                         runCatching { apiClient.json.decodeFromJsonElement(ErpState.serializer(), it) }.getOrNull()
@@ -882,7 +1173,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                     com.deliverex.live.update.AppNotificationManager.playInAppChime(getApplication())
                 }.onFailure { err ->
-                    _uiState.update { it.copy(waSending = false, toastMessage = "WhatsApp send error: ${err.message}") }
+                    _uiState.update { it.copy(waSending = false, toastMessage = "Ops Chat send error: ${err.message}") }
                 }
             } else {
                 val state = offlineEngine.sendWhatsAppTurn(
@@ -899,6 +1190,237 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 }
             }
+        }
+    }
+
+    fun sendManagerPresetAttachment(preset: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(waSending = true) }
+            val (viewOnce, disappearSec) = currentSnapFlags()
+            runCatching {
+                apiClient.sendManagerChatMessage(
+                    attachmentPreset = preset,
+                    senderName = _uiState.value.ownerActor.ifBlank { "Priya Sharma (Owner)" },
+                    viewOnce = viewOnce,
+                    disappearSec = disappearSec
+                )
+            }.onSuccess { obj ->
+                val newState = obj["state"]?.let {
+                    runCatching { apiClient.json.decodeFromJsonElement(ErpState.serializer(), it) }.getOrNull()
+                }
+                _uiState.update {
+                    it.copy(
+                        erpState = newState ?: it.erpState,
+                        waSending = false,
+                        toastMessage = "✅ Sent ${preset.uppercase()} to Ops Chat!"
+                    )
+                }
+                com.deliverex.live.update.AppNotificationManager.playInAppChime(getApplication())
+            }.onFailure { err ->
+                _uiState.update { it.copy(waSending = false, toastMessage = "Attachment error: ${err.message}") }
+            }
+        }
+    }
+
+    fun sendManagerDocument(uri: android.net.Uri) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            _uiState.update { it.copy(waSending = true) }
+            val (viewOnce, disappearSec) = currentSnapFlags()
+            runCatching {
+                val mime = ctx.contentResolver.getType(uri) ?: "application/pdf"
+                var displayName = "Document.pdf"
+                ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = c.getString(idx) ?: displayName
+                    }
+                }
+                val bytes = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Could not read file")
+                }
+                if (bytes.size > 8 * 1024 * 1024) error("File too large (max 8 MB)")
+                val isMgr = _uiState.value.userRole == "MANAGER"
+                apiClient.sendDirectChatMessage(
+                    senderRole = if (isMgr) "MANAGER" else "DRIVER",
+                    senderName = if (isMgr) _uiState.value.ownerActor.ifBlank { "Priya Sharma (Owner)" } else _uiState.value.driverName,
+                    documentBytes = bytes,
+                    documentName = displayName,
+                    documentMime = mime,
+                    viewOnce = viewOnce,
+                    disappearSec = disappearSec
+                )
+            }.onSuccess { obj ->
+                val newState = obj["state"]?.let {
+                    runCatching { apiClient.json.decodeFromJsonElement(ErpState.serializer(), it) }.getOrNull()
+                }
+                _uiState.update {
+                    it.copy(
+                        erpState = newState ?: it.erpState,
+                        waSending = false,
+                        toastMessage = "📎 File sent in Secure Ops Chat!"
+                    )
+                }
+                com.deliverex.live.update.AppNotificationManager.playInAppChime(getApplication())
+            }.onFailure { err ->
+                _uiState.update { it.copy(waSending = false, toastMessage = "File upload failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun stopVoiceMessagePlayback() {
+        runCatching {
+            chatMediaPlayer?.stop()
+            chatMediaPlayer?.release()
+        }
+        chatMediaPlayer = null
+        _uiState.update { it.copy(playingAudioMsgId = null) }
+    }
+
+    fun playOrStopVoiceMessage(msg: com.deliverex.live.data.model.WhatsAppMessage) {
+        if (_uiState.value.playingAudioMsgId == msg.msgId) {
+            stopVoiceMessagePlayback()
+            return
+        }
+        val media = msg.mediaDataUrl
+        if (media.isNullOrBlank()) {
+            _uiState.update { it.copy(toastMessage = "Audio clip unavailable or already cleared") }
+            return
+        }
+        stopVoiceMessagePlayback()
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val ext = when {
+                media.contains("webm", ignoreCase = true) || msg.metadata.mimeType?.contains("webm") == true -> "webm"
+                media.contains("ogg", ignoreCase = true) -> "ogg"
+                media.contains("mpeg", ignoreCase = true) || media.endsWith(".mp3") -> "mp3"
+                else -> "m4a"
+            }
+            val exportsDir = java.io.File(ctx.cacheDir, "exports").apply { mkdirs() }
+            val audioFile = java.io.File(exportsDir, "voice_${msg.msgId}.$ext")
+            runCatching {
+                if (!audioFile.exists() || audioFile.length() == 0L) {
+                    apiClient.downloadMediaToFile(media, audioFile)
+                }
+                audioFile
+            }.onSuccess { readyFile ->
+                runCatching {
+                    val mp = android.media.MediaPlayer().apply {
+                        setAudioAttributes(
+                            android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build()
+                        )
+                        setDataSource(readyFile.absolutePath)
+                        setOnCompletionListener {
+                            it.release()
+                            if (chatMediaPlayer == it) chatMediaPlayer = null
+                            _uiState.update { st -> st.copy(playingAudioMsgId = null) }
+                            val isRecipient = (msg.sender == "driver" && _uiState.value.userRole == "MANAGER") ||
+                                (msg.sender == "manager" && _uiState.value.userRole != "MANAGER")
+                            if (msg.metadata.viewOnce && isRecipient) {
+                                consumeSnapMessage(msg.msgId)
+                            }
+                        }
+                        setOnErrorListener { player, _, _ ->
+                            player.release()
+                            if (chatMediaPlayer == player) chatMediaPlayer = null
+                            _uiState.update { st -> st.copy(playingAudioMsgId = null, toastMessage = "Could not play audio clip") }
+                            true
+                        }
+                        prepare()
+                        start()
+                    }
+                    chatMediaPlayer = mp
+                    _uiState.update { it.copy(playingAudioMsgId = msg.msgId) }
+                }.onFailure { err ->
+                    _uiState.update { it.copy(playingAudioMsgId = null, toastMessage = "Playback error: ${err.message}") }
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(toastMessage = "Audio download error: ${err.message}") }
+            }
+        }
+    }
+
+    fun openOrDownloadChatAttachment(msg: com.deliverex.live.data.model.WhatsAppMessage) {
+        val media = msg.mediaDataUrl
+        if (media.isNullOrBlank()) {
+            _uiState.update { it.copy(toastMessage = "Attachment unavailable or vanished") }
+            return
+        }
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val fileName = msg.metadata.fileName?.ifBlank { null } ?: "RajuBhai_${msg.msgId}.pdf"
+            val mime = msg.metadata.mimeType?.ifBlank { null } ?: when {
+                fileName.endsWith(".xml", true) -> "application/xml"
+                fileName.endsWith(".csv", true) -> "text/csv"
+                fileName.endsWith(".png", true) -> "image/png"
+                fileName.endsWith(".jpg", true) || fileName.endsWith(".jpeg", true) -> "image/jpeg"
+                else -> "application/pdf"
+            }
+            val exportsDir = java.io.File(ctx.cacheDir, "exports").apply { mkdirs() }
+            val outFile = java.io.File(exportsDir, fileName)
+            runCatching { apiClient.downloadMediaToFile(media, outFile) }
+                .onSuccess { file ->
+                    if (!msg.metadata.viewOnce) {
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                val bytes = file.readBytes()
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                    val values = android.content.ContentValues().apply {
+                                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                                        put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                                        put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                                    }
+                                    ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)?.let { uri ->
+                                        ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+                        val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, mime)
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { ctx.startActivity(viewIntent) }.getOrElse {
+                            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = mime
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            ctx.startActivity(android.content.Intent.createChooser(share, "Open $fileName").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                    val isRecipient = (msg.sender == "driver" && _uiState.value.userRole == "MANAGER") ||
+                        (msg.sender == "manager" && _uiState.value.userRole != "MANAGER")
+                    if (msg.metadata.viewOnce && isRecipient) {
+                        consumeSnapMessage(msg.msgId)
+                    }
+                    _uiState.update { it.copy(toastMessage = "📄 Opened $fileName") }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(toastMessage = "Could not open file: ${err.message}") }
+                }
+        }
+    }
+
+    fun consumeSnapMessage(msgId: String) {
+        viewModelScope.launch {
+            val viewer = if (_uiState.value.userRole == "MANAGER") _uiState.value.ownerActor else _uiState.value.driverName
+            runCatching { apiClient.consumeSnapMessage(msgId, viewer) }
+                .onSuccess { obj ->
+                    val newState = obj["state"]?.let {
+                        runCatching { apiClient.json.decodeFromJsonElement(ErpState.serializer(), it) }.getOrNull()
+                    }
+                    if (newState != null) {
+                        _uiState.update { it.copy(erpState = newState) }
+                    }
+                }
         }
     }
 
@@ -1046,6 +1568,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                 showDemoControls = role == "DEMO"
             )
         }
+        refreshFromServer()
     }
 
     fun loginAsWorker(name: String, language: String) {
@@ -1229,8 +1752,311 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 
+    // --- PHASE 1–3 COMMERCIAL SAAS VIEWMODEL ACTIONS ---
+    fun refreshCommercialHub() {
+        viewModelScope.launch {
+            if (prefs.offlineDemoMode) return@launch
+            runCatching {
+                val tenantEnv = runCatching { apiClient.fetchTenantSettings() }.getOrNull()
+                val eod = runCatching { apiClient.fetchEodReconciliation() }.getOrNull()
+                val usage = runCatching { apiClient.fetchUsageSummary() }.getOrNull()
+                Triple(tenantEnv, eod, usage)
+            }.onSuccess { (tenantEnv, eod, usage) ->
+                _uiState.update { st ->
+                    st.copy(
+                        tenantSettings = tenantEnv?.tenant ?: st.tenantSettings,
+                        tenantUsers = tenantEnv?.users ?: st.tenantUsers,
+                        policies = tenantEnv?.policies?.takeIf { it.isNotEmpty() } ?: st.policies,
+                        eodReconciliation = eod ?: st.eodReconciliation,
+                        usageSummary = usage ?: st.usageSummary
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveTenantSettings(
+        companyName: String,
+        gstin: String,
+        upiVpa: String,
+        discountLimitInr: Int,
+        tallyHostUrl: String,
+        idleTimeoutSec: Int,
+        businessType: String = "",
+        unitLabel: String = "bags",
+        businessUseCase: String = ""
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                apiClient.updateTenantSettings(
+                    companyName = companyName,
+                    gstin = gstin,
+                    upiVpa = upiVpa,
+                    discountLimitInr = discountLimitInr,
+                    tallyHostUrl = tallyHostUrl,
+                    idleTimeoutSec = idleTimeoutSec,
+                    businessType = businessType,
+                    unitLabel = unitLabel,
+                    businessUseCase = businessUseCase
+                )
+            }.onSuccess { env ->
+                _uiState.update {
+                    it.copy(
+                        tenantSettings = env.tenant,
+                        policies = env.policies.ifEmpty { it.policies },
+                        toastMessage = "✅ Saved ${env.tenant.companyName} & synced business use case to AI!"
+                    )
+                }
+            }.onFailure { err ->
+                if (err is OwnerAuthRequiredException) {
+                    promptOwnerLogin()
+                } else {
+                    _uiState.update { it.copy(toastMessage = "Save failed: ${err.message}") }
+                }
+            }
+        }
+    }
+
+    fun addDeliveryShop(
+        customerId: String?,
+        name: String,
+        ownerContact: String,
+        location: String,
+        route: String,
+        phone: String,
+        expectedBags: Int,
+        balanceDue: Int,
+        creditLimit: Int,
+        productsNotes: String,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        mapsUrl: String = ""
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            _uiState.update { it.copy(toastMessage = "Please enter a shop name") }
+            return
+        }
+        viewModelScope.launch {
+            runCatching {
+                apiClient.createCustomer(
+                    name = cleanName,
+                    customerId = customerId,
+                    ownerContact = ownerContact,
+                    location = location,
+                    route = route,
+                    phone = phone,
+                    expectedBags = expectedBags,
+                    balanceDue = balanceDue,
+                    creditLimit = creditLimit,
+                    productsNotes = productsNotes,
+                    latitude = latitude,
+                    longitude = longitude,
+                    mapsUrl = mapsUrl
+                )
+            }.onSuccess { savedName ->
+                val verb = if (customerId.isNullOrBlank()) "Added" else "Updated"
+                _uiState.update {
+                    it.copy(toastMessage = "✅ $verb '$savedName' — synced to AI, Maps & Worker dropdown!")
+                }
+                refreshFromServer()
+                refreshCommercialHub()
+            }.onFailure { err ->
+                if (err is OwnerAuthRequiredException) promptOwnerLogin {
+                    addDeliveryShop(
+                        customerId, cleanName, ownerContact, location, route, phone,
+                        expectedBags, balanceDue, creditLimit, productsNotes, latitude, longitude, mapsUrl
+                    )
+                }
+                else _uiState.update { it.copy(toastMessage = "Save shop error: ${err.message}") }
+            }
+        }
+    }
+
+    fun importCustomersCsv(csvText: String) {
+        viewModelScope.launch {
+            runCatching { apiClient.importCustomersCsv(csvText) }
+                .onSuccess { count ->
+                    _uiState.update { it.copy(toastMessage = "✅ Onboarded $count shop(s) into live ERP!") }
+                    refreshFromServer()
+                    refreshCommercialHub()
+                }
+                .onFailure { err ->
+                    if (err is OwnerAuthRequiredException) promptOwnerLogin()
+                    else _uiState.update { it.copy(toastMessage = "CSV import error: ${err.message}") }
+                }
+        }
+    }
+
+    fun pushToTallyHttp(tallyUrl: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(tallyPushStatus = "Pushing vouchers to $tallyUrl...") }
+            runCatching { apiClient.pushToTallyHttp(tallyUrl) }
+                .onSuccess { resp ->
+                    val msg = if (resp.ok) {
+                        "✅ Pushed ${resp.vouchersSent} vouchers to TallyPrime (${resp.targetUrl})"
+                    } else {
+                        "⚠️ ${resp.hint ?: resp.error ?: "TallyPrime unreachable — use ⬇️ Tally XML"}"
+                    }
+                    _uiState.update { it.copy(tallyPushStatus = msg, toastMessage = msg) }
+                }
+                .onFailure { err ->
+                    if (err is OwnerAuthRequiredException) promptOwnerLogin()
+                    else _uiState.update { it.copy(tallyPushStatus = "Error: ${err.message}", toastMessage = "Tally push error: ${err.message}") }
+                }
+        }
+    }
+
+    fun exportEodCsv() {
+        viewModelScope.launch {
+            runCatching { apiClient.exportEodCsv() }
+                .onSuccess { csv ->
+                    _uiState.update {
+                        it.copy(
+                            exportedTitle = "End-of-Day Cash Reconciliation (CSV)",
+                            exportedContent = csv,
+                            toastMessage = "✅ EOD Reconciliation CSV ready to share"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    if (err is OwnerAuthRequiredException) promptOwnerLogin()
+                    else _uiState.update { it.copy(toastMessage = "EOD CSV error: ${err.message}") }
+                }
+        }
+    }
+
+    fun generateUpiLink(customerId: String, amountInr: Int?) {
+        viewModelScope.launch {
+            runCatching { apiClient.createUpiLink(customerId, amountInr) }
+                .onSuccess { link ->
+                    _uiState.update {
+                        it.copy(
+                            lastUpiLink = link,
+                            toastMessage = "📲 UPI Link ready: ₹${link.amountInr} (${link.customerName})"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(toastMessage = "UPI link error: ${err.message}") }
+                }
+        }
+    }
+
+    fun confirmUpiPayment(paymentId: String) {
+        viewModelScope.launch {
+            runCatching { apiClient.confirmUpiPayment(paymentId) }
+                .onSuccess { ok ->
+                    if (ok) {
+                        _uiState.update { it.copy(lastUpiLink = null, toastMessage = "✅ UPI payment $paymentId reconciled!") }
+                        refreshFromServer()
+                        refreshCommercialHub()
+                    }
+                }
+                .onFailure { err ->
+                    if (err is OwnerAuthRequiredException) promptOwnerLogin()
+                    else _uiState.update { it.copy(toastMessage = "UPI confirm error: ${err.message}") }
+                }
+        }
+    }
+
+    fun downloadAndShareLatestPdf() {
+        downloadAndOpenPdf(
+            prefix = "RajuBhai_GST_Receipt",
+            fetcher = { dest -> apiClient.downloadLatestReceiptPdf(dest) },
+            label = "GST Receipt PDF"
+        )
+    }
+
+    fun downloadAndShareLedgerPdf() {
+        downloadAndOpenPdf(
+            prefix = "RajuBhai_Ledger_Statement",
+            fetcher = { dest -> apiClient.downloadLedgerStatementPdf(dest) },
+            label = "Ledger Statement PDF"
+        )
+    }
+
+    private fun downloadAndOpenPdf(
+        prefix: String,
+        fetcher: suspend (java.io.File) -> java.io.File,
+        label: String
+    ) {
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val exportsDir = java.io.File(ctx.cacheDir, "exports").apply { mkdirs() }
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date())
+            val fileName = "${prefix}_$stamp.pdf"
+            val outFile = java.io.File(exportsDir, fileName)
+            runCatching { fetcher(outFile) }
+                .onSuccess { file ->
+                    val savedToDownloads = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val bytes = file.readBytes()
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                val values = android.content.ContentValues().apply {
+                                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                                }
+                                val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: error("Could not create PDF in Downloads")
+                                ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                    ?: error("Could not write PDF stream")
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                                dir.mkdirs()
+                                java.io.File(dir, fileName).writeBytes(bytes)
+                            }
+                            true
+                        }.getOrDefault(false)
+                    }
+
+                    val opened = runCatching {
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            ctx,
+                            "${ctx.packageName}.fileprovider",
+                            file
+                        )
+                        val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/pdf")
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { ctx.startActivity(viewIntent) }.getOrElse {
+                            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "application/pdf"
+                                putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, fileName)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = android.content.Intent.createChooser(share, "Open / Share $label").apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            ctx.startActivity(chooser)
+                        }
+                        true
+                    }.getOrDefault(false)
+
+                    com.deliverex.live.update.AppNotificationManager.playInAppChime(ctx)
+                    val msg = when {
+                        savedToDownloads -> "📄 Saved $fileName to Downloads!"
+                        opened -> "📄 $label ready to view/share!"
+                        else -> "📄 $label downloaded ($fileName)"
+                    }
+                    _uiState.update { it.copy(toastMessage = msg) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(toastMessage = "$label error: ${err.message}") }
+                }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        p2pPollJob?.cancel()
+        cleanupP2pCallLocal(null)
+        stopVoiceMessagePlayback()
         callTimerJob?.cancel()
         wsClient.disconnect()
         audioEngine.release()

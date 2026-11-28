@@ -103,13 +103,13 @@ fun GlassCard(
     val pal = LocalDeliverExPalette.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = backgroundColor ?: pal.surfaceGlass,
         border = BorderStroke(1.dp, borderColor ?: pal.borderGlass),
-        tonalElevation = 2.dp
+        shadowElevation = if (pal.isDark) 0.dp else 2.dp
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(16.dp),
             content = content
         )
     }
@@ -124,16 +124,17 @@ fun StatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
+        color = color.copy(alpha = 0.14f),
+        border = BorderStroke(0.8.dp, color.copy(alpha = 0.35f))
     ) {
         Text(
             text = text,
             color = color,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
         )
     }
 }
@@ -536,8 +537,9 @@ fun WorkerLogoBadge(
     modifier: Modifier = Modifier
 ) {
     Image(
-        painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_worker_logo),
-        contentDescription = "Raju Bhai Worker Logo",
+        painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_brand_logo),
+        contentDescription = "Raju Bhai Logo",
+        contentScale = ContentScale.Crop,
         modifier = modifier.size(size).clip(RoundedCornerShape(10.dp))
     )
 }
@@ -789,14 +791,12 @@ fun LoginScreen(
     var managerPin by remember { mutableStateOf("") }
     var managerLoading by remember { mutableStateOf(false) }
     var managerError by remember { mutableStateOf<String?>(null) }
-    val languages = listOf("Hinglish", "हिंदी", "Tanglish", "తెలుగు", "English")
+    val languages = listOf("Hinglish", "हिंदी", "Tanglish", "తెలుగు", "मराठी", "ગુજરાતી", "ಕನ್ನಡ", "বাংলা", "English")
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(listOf(Color(0xFF060A13), Color(0xFF0D172B), Color(0xFF070B14)))
-            )
+            .background(pal.bgDeep)
             .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -808,8 +808,8 @@ fun LoginScreen(
         ) {
             WorkerLogoBadge(size = 56.dp)
             Column {
-                Text("Raju Bhai", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
-                Text("Select your account to sign in", color = Color(0xFF94A3B8), fontSize = 13.sp)
+                Text("Raju Bhai", color = pal.textPrimary, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                Text("Select your account to sign in", color = pal.textMuted, fontSize = 13.sp)
             }
         }
 
@@ -831,8 +831,9 @@ fun LoginScreen(
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp),
-                    color = if (sel) accent.copy(alpha = 0.22f) else Color(0x88111B2E),
-                    border = BorderStroke(1.5.dp, if (sel) accent else pal.borderGlass)
+                    color = if (sel) accent.copy(alpha = if (pal.isDark) 0.22f else 0.14f) else pal.surfaceGlass,
+                    border = BorderStroke(1.5.dp, if (sel) accent else pal.borderGlass),
+                    shadowElevation = if (!pal.isDark && sel) 2.dp else 0.dp
                 ) {
                     Box(
                         modifier = Modifier.padding(vertical = 12.dp),
@@ -840,7 +841,7 @@ fun LoginScreen(
                     ) {
                         Text(
                             label,
-                            color = if (sel) Color.White else Color(0xFF94A3B8),
+                            color = if (sel) (if (pal.isDark) Color.White else accent) else pal.textMuted,
                             fontSize = 13.sp,
                             fontWeight = if (sel) FontWeight.ExtraBold else FontWeight.Medium
                         )
@@ -852,12 +853,12 @@ fun LoginScreen(
         when (activePortal) {
             "WORKER" -> {
                 GlassCard(borderColor = pal.success.copy(alpha = 0.5f)) {
-                    Text("🚚 Delivery Worker Login", color = pal.success, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("🚚 Delivery Worker Login", color = pal.success, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Simple voice call, torn bag photo upload, and WhatsApp updates — no manager clutter.",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp
+                        "Simple voice assistant, photo proof upload, and direct chat & calling with Priya Ma'am.",
+                        color = pal.textSecondary,
+                        fontSize = 13.sp
                     )
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
@@ -865,10 +866,11 @@ fun LoginScreen(
                         onValueChange = { workerName = it },
                         label = { Text("Worker Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text("Voice Language", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Voice Language", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -879,14 +881,14 @@ fun LoginScreen(
                             Surface(
                                 onClick = { selectedLang = lang },
                                 shape = RoundedCornerShape(50),
-                                color = if (sel) pal.cyan.copy(alpha = 0.22f) else Color(0x66111B2E),
-                                border = BorderStroke(1.dp, if (sel) pal.cyan else pal.borderGlass)
+                                color = if (sel) pal.primary.copy(alpha = 0.16f) else pal.surfaceCard,
+                                border = BorderStroke(1.dp, if (sel) pal.primary else pal.borderGlass)
                             ) {
                                 Text(
                                     lang,
-                                    color = if (sel) Color.White else Color(0xFFCBD5E1),
+                                    color = if (sel) pal.primary else pal.textSecondary,
                                     fontSize = 12.sp,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                 )
                             }
@@ -897,9 +899,9 @@ fun LoginScreen(
                         onClick = { onWorkerLogin(workerName, selectedLang) },
                         modifier = Modifier.fillMaxWidth().height(54.dp),
                         shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.success, contentColor = Color(0xFF070B14))
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.success, contentColor = Color.White)
                     ) {
-                        Text("Sign In as Worker →", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text("Sign In as Worker →", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
             }
@@ -915,13 +917,13 @@ fun LoginScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("🔒", fontSize = 16.sp)
-                        Text("Priya Sharma • Secure Manager Login", color = pal.primary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("Priya Sharma • Owner Login", color = pal.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Authorized access only. Review driver damage photos, approve discounts, and download Tally / CSV reports.",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp
+                        "Review approvals, chat & call workers, collect UPI, and download formatted Ledger & GST PDFs.",
+                        color = pal.textSecondary,
+                        fontSize = 13.sp
                     )
                     Spacer(Modifier.height(14.dp))
                     OutlinedTextField(
@@ -1043,7 +1045,7 @@ fun OnboardingScreen(
     var selectedRole by remember { mutableStateOf("DRIVER") }
     var nameInput by remember { mutableStateOf(initialName) }
     var selectedLang by remember { mutableStateOf(initialLanguage) }
-    val languages = listOf("Hinglish", "हिंदी", "Tanglish", "తెలుగు", "English")
+    val languages = listOf("Hinglish", "हिंदी", "Tanglish", "తెలుగు", "मराठी", "ગુજરાતી", "ಕನ್ನಡ", "বাংলা", "English")
 
     Column(
         modifier = Modifier
@@ -1156,6 +1158,8 @@ fun ServerAndPrivacyDialog(
     currentDriverName: String,
     offlineDemoMode: Boolean,
     activeThemeKey: String,
+    darkMode: Boolean,
+    onToggleDarkMode: () -> Unit,
     onSelectTheme: (String) -> Unit,
     onSave: (url: String, driverName: String, offlineDemo: Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -1167,9 +1171,10 @@ fun ServerAndPrivacyDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF0C1426),
-            border = BorderStroke(1.dp, pal.borderGlass)
+            shape = RoundedCornerShape(24.dp),
+            color = pal.surfaceGlass,
+            border = BorderStroke(1.dp, pal.borderGlass),
+            shadowElevation = 6.dp
         ) {
             Column(
                 modifier = Modifier
@@ -1177,21 +1182,74 @@ fun ServerAndPrivacyDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("App & Server Settings", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                Text("Appearance & Settings", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
 
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("Server Address (Cloud Run / Local)") },
-                    singleLine = true,
+                // Light / Dark Mode Switch
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = pal.surfaceCard,
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (darkMode) "🌙 Obsidian Dark Mode" else "☀️ Daylight Light Mode", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Light mode is optimized for outdoor sunlight", color = pal.textMuted, fontSize = 11.sp)
+                        }
+                        Switch(checked = darkMode, onCheckedChange = { onToggleDarkMode() })
+                    }
+                }
+
+                // 6 Curated World-Class Color Themes
+                Text("Color Theme", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.deliverex.live.ui.theme.DELIVEREX_BRAND_SPECS.forEach { spec ->
+                        val selected = spec.key == activeThemeKey
+                        val swatchColor = if (darkMode) spec.darkPrimary else spec.lightPrimary
+                        Surface(
+                            onClick = { onSelectTheme(spec.key) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) swatchColor.copy(alpha = 0.16f) else pal.surfaceCard,
+                            border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) swatchColor else pal.borderGlass)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(spec.label.substringBefore(" "), color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
 
                 OutlinedTextField(
                     value = driverInput,
                     onValueChange = { driverInput = it },
                     label = { Text("Your Name") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    label = { Text("Server Address") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1201,41 +1259,19 @@ fun ServerAndPrivacyDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Offline Practice Mode", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                        Text("Try workflows locally without internet", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text("Offline Practice Mode", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text("Try workflows locally without internet", color = pal.textMuted, fontSize = 11.sp)
                     }
                     Switch(checked = offlineToggle, onCheckedChange = { offlineToggle = it })
                 }
 
-                Text("Color Theme", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DELIVEREX_PALETTES.values.forEach { p ->
-                        val selected = p.key == activeThemeKey
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(p.primary)
-                                .border(
-                                    width = if (selected) 3.dp else 1.dp,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                                    shape = CircleShape
-                                )
-                                .clickable { onSelectTheme(p.key) }
-                        )
-                    }
-                }
-
-                GlassCard(backgroundColor = Color(0xFF111C33)) {
+                GlassCard(backgroundColor = pal.surfaceCard) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = pal.cyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.PrivacyTip, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.privacy_policy_title),
-                            color = Color.White,
+                            color = pal.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp
                         )
@@ -1243,7 +1279,7 @@ fun ServerAndPrivacyDialog(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.privacy_policy_summary),
-                        color = Color(0xFFCBD5E1),
+                        color = pal.textSecondary,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
                     )
@@ -1259,7 +1295,7 @@ fun ServerAndPrivacyDialog(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = { onSave(urlInput, driverInput, offlineToggle) },
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary)
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary, contentColor = pal.onPrimary)
                     ) {
                         Text("Save & Sync", fontWeight = FontWeight.Bold)
                     }

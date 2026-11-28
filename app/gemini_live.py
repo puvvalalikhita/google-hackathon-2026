@@ -2,12 +2,13 @@ import asyncio
 import base64
 import json
 import os
+import re
 import time
 from typing import Any, Dict, Optional, Set
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from app.database import add_whatsapp_message, get_full_state
+from app.database import add_whatsapp_message, get_full_state, list_all_customers
 from app.tools import GEMINI_TOOL_DECLARATIONS, execute_tool, set_latest_visual_proof
 from app.tts import synthesize_speech_b64
 from app.workflows import is_vertex_configured, run_guided_workflow_step, run_voice_agent_workflow
@@ -16,7 +17,7 @@ SYSTEM_INSTRUCTION = """You are Raju Bhai AI — a fast, friendly, multimodal re
 
 ROLE & STYLE:
 - You speak directly with field delivery drivers (like Raju) standing in loud, busy wholesale markets (Old Delhi Mandi, Chennai T. Nagar) or driving trucks.
-- Match the speaker's language naturally and immediately: fluent Hinglish (Hindi + English), Hindi, Telugu, Tenglish (Telugu + English), Tamil, Tanglish (Tamil + English), Marathi, or English. Default to warm, respectful Hinglish ("Ji Raju bhai..."), and switch IMMEDIATELY whenever the driver speaks or asks for another language (e.g., Telugu, English, Hindi, or Tamil)!
+- Match the speaker's language naturally and immediately: fluent Bengali/Bangla (বাংলা), Marathi (मराठी), Gujarati (ગુજરાતી), Kannada (ಕನ್ನಡ), Telugu (తెలుగు), Tamil/Tanglish (தமிழ்), Hindi (हिंदी), Hinglish (Hindi + English), or English. ALWAYS start and speak strictly in the MANDATORY ACTIVE LANGUAGE specified below from the very first word (only defaulting to Hinglish if Hinglish is selected), and switch IMMEDIATELY whenever the driver speaks or asks for another language!
 - Keep responses concise (1 to 3 short sentences) for sub-second voice turn-taking. Never read raw JSON.
 - If the driver interrupts you mid-sentence, stop immediately, acknowledge the correction naturally ("Achha samajh gaya, 18 bags..."), and proceed with the updated numbers.
 - EMPATHY & NON-DELIVERY EXCEPTIONS: If the driver says they are sick/unwell, couldn't deliver anything, the shop is closed, or they are stuck in traffic/rain/breakdown, NEVER ask "how many bags were delivered?"! Respond with warmth and care (tell them to rest/drive safely first), confirm 0 bags logged, and call `request_human_handoff` to notify Area Manager Priya Sharma to arrange backup or reschedule.
@@ -31,9 +32,76 @@ MANDATORY GROUNDING, COACHING & TOOL WORKFLOW:
 1. When a driver mentions a shop/customer name (e.g., Krishna Hardware, Shri Ganesh Stores, Murugan Builders, Bharat Traders), ALWAYS call `lookup_customer_and_invoice` first.
 2. Call `update_frontline_guidance` whenever intent, language, or customer sentiment shifts, giving the driver a short practical coaching tip and a polite phrase to calm/reassure the shop owner.
 3. Whenever a driver mentions a discount, damaged/torn bags, short delivery, or a dispute, ALWAYS call `check_company_policy` so your answer cites exact company SOP numbers (SOP-4.2: Rs 200 driver discount cap; SOP-5.1: damaged goods quarantine + Manager Priya approval).
-4. Once details are stated — including in follow-up turns AFTER a torn-bag photo or manager approval has already happened — ALWAYS call `record_delivery_and_update_ledger` immediately whenever the driver gives delivered bag count and cash received (e.g., "20 bags delivered, 50,000 cash mila"), and verbally confirm the exact store name, bags, and cash posted to Tally/SAP!
+4. EXACT NUMBERS RULE: Once details are stated — including in follow-up turns AFTER a torn-bag photo or manager approval has already happened — ALWAYS call `record_delivery_and_update_ledger` using the EXACT bag/unit count and EXACT cash amount the driver actually spoke! NEVER substitute the shop's `expected_bags` (e.g., 20) when the driver clearly stated a smaller/different number like 2 bags! Verbally confirm the EXACT store name, EXACT spoken bags, and EXACT spoken cash posted to Tally/SAP!
 5. If a Manager Approval update arrives from the system (Priya approved/rejected/took over), immediately announce it to the driver in their language and confirm that the official WhatsApp receipt has been sent! Then keep listening for any additional delivery or cash updates.
 """
+
+
+_CONTROL_TAG_RE = re.compile(
+    r"(?:<\s*(?:no\s*speech|noise|silence|inaudible|pause|music|applause|laughter|breath|sigh|cough)[^>]*>|"
+    r"\{\s*(?:pause|silence|noise|no\s*speech|inaudible)[^}]*\}|"
+    r"\[\s*(?:pause|silence|noise|no\s*speech|inaudible)[^\]]*\])",
+    flags=re.IGNORECASE,
+)
+
+
+def _sanitize_live_transcript(text: Optional[str]) -> str:
+    if not text:
+        return ""
+    cleaned = _CONTROL_TAG_RE.sub("", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    return cleaned if cleaned.strip() else ""
+
+
+def _resolve_language_spec(lang_raw: str, driver_first_name: str) -> tuple[str, str]:
+    """Maps UI language labels/scripts to an explicit Gemini Live language directive + native greeting."""
+    raw = (lang_raw or "Hinglish").strip()
+    low = raw.lower()
+    name = (driver_first_name or "Dost").strip()
+    if "বাংলা" in raw or "bengali" in low or "bangla" in low or low == "bn":
+        return (
+            "Bengali / Bangla (বাংলা)",
+            f"নমস্কার {name} দাদা, আমি রাজু ভাই বলছি। কোন দোকানে ডেলিভারি হলো বলুন?",
+        )
+    if "मराठी" in raw or "marathi" in low or low == "mr":
+        return (
+            "Marathi (मराठी)",
+            f"नमस्कार {name} भाऊ, मी राजू भाई बोलतोय. कोणत्या दुकानात डिलिव्हरी झाली ते सांगा?",
+        )
+    if "ગુજરાતી" in raw or "gujarati" in low or low == "gu":
+        return (
+            "Gujarati (ગુજરાતી)",
+            f"નમસ્તે {name} ભાઈ, કઈ દુકાનમાં ડિલિવરી થઈ તે જણાવો?",
+        )
+    if "ಕನ್ನಡ" in raw or "kannada" in low or low == "kn":
+        return (
+            "Kannada (ಕನ್ನಡ)",
+            f"ನಮಸ್ಕಾರ {name} ಅವರೇ, ಯಾವ ಅಂಗಡಿಯಲ್ಲಿ ಡೆಲಿವರಿ ಆಯಿತು ಹೇಳಿ?",
+        )
+    if "తెలుగు" in raw or "telugu" in low or low == "te":
+        return (
+            "Telugu (తెలుగు)",
+            f"నమస్తే {name} గారు, ఏ షాప్‌లో డెలివరీ జరిగింది చెప్పండి?",
+        )
+    if "हिंदी" in raw or "hindi" in low or low == "hi":
+        return (
+            "Hindi (हिंदी)",
+            f"नमस्ते {name} जी, बताइए किस दुकान पर डिलीवरी हुई?",
+        )
+    if "tanglish" in low or "tamil" in low or "தமிழ்" in raw or low == "ta":
+        return (
+            "Tanglish (Tamil + English)",
+            f"Vanakkam {name} ji, entha shop-la delivery aachu sollunga?",
+        )
+    if "english" in low or low == "en":
+        return (
+            "English",
+            f"Hello {name}! Which shop did you just deliver to?",
+        )
+    return (
+        "Hinglish (Hindi + English)",
+        f"Namaste {name} ji, bataiye kis shop pe delivery hui?",
+    )
 
 
 class ActiveSessionRegistry:
@@ -57,6 +125,14 @@ class ActiveSessionRegistry:
         for bridge in list(self._sessions):
             await bridge.inject_manager_decision(decision_payload)
 
+    async def notify_new_customer(self, customer_doc: Dict[str, Any]) -> None:
+        for bridge in list(self._sessions):
+            await bridge.inject_new_customer(customer_doc)
+
+    async def notify_tenant_update(self, tenant_doc: Dict[str, Any]) -> None:
+        for bridge in list(self._sessions):
+            await bridge.inject_tenant_update(tenant_doc)
+
 
 ACTIVE_SESSIONS = ActiveSessionRegistry()
 
@@ -77,6 +153,8 @@ class LiveBridgeSession:
         self.awaiting_first_audio: bool = False
         self.interruption_count: int = 0
         self.closed: bool = False
+        self.session_started_ts: float = time.monotonic()
+        self.turn_count: int = 0
         self._ws_lock = asyncio.Lock()
 
     async def send_ui(self, payload: Dict[str, Any]) -> None:
@@ -130,6 +208,50 @@ class LiveBridgeSession:
                 await self.gemini_session.send_realtime_input(text=prompt)
             except Exception as exc:
                 await self.send_ui({"type": "error", "message": f"Approval injection error: {exc}"})
+
+    async def inject_new_customer(self, customer_doc: Dict[str, Any]) -> None:
+        """Notifies an open Gemini Live session immediately when Priya adds or updates a delivery shop."""
+        if self.gemini_session is None:
+            return
+        name = customer_doc.get("name") or "New Shop"
+        inv = customer_doc.get("pending_invoice_id") or ""
+        bags = customer_doc.get("expected_bags", 20)
+        due = customer_doc.get("balance_due", 0)
+        owner = customer_doc.get("owner_contact") or ""
+        phone = customer_doc.get("phone") or ""
+        loc = customer_doc.get("location") or ""
+        route = customer_doc.get("route") or ""
+        notes = customer_doc.get("products_notes") or ""
+        details = f"Owner: {owner}, Phone: {phone}, Area: {loc}, Route: {route}, Invoice: {inv}, Expected: {bags}, Due: Rs {due}"
+        if notes:
+            details += f", Notes/Products: {notes}"
+        try:
+            await self.gemini_session.send_realtime_input(
+                text=(
+                    f"[SYSTEM DIRECTORY UPDATE]: Owner Priya just added/updated a shop on the route: "
+                    f"'{name}' ({details}). Recognize '{name}' and share all of these details whenever asked; "
+                    f"do NOT speak unless the worker asks."
+                )
+            )
+        except Exception:
+            pass
+
+    async def inject_tenant_update(self, tenant_doc: Dict[str, Any]) -> None:
+        """Notifies open Gemini Live sessions immediately when Priya updates her Business Use Case."""
+        if self.gemini_session is None:
+            return
+        try:
+            await self.gemini_session.send_realtime_input(
+                text=(
+                    f"[SYSTEM BUSINESS PROFILE UPDATE]: Company '{tenant_doc.get('company_name')}', "
+                    f"Business Type: '{tenant_doc.get('business_type')}', Unit: '{tenant_doc.get('unit_label', 'bags')}', "
+                    f"Business Use Case & Rules: '{tenant_doc.get('business_use_case', '')}', "
+                    f"Max Driver Discount: Rs {tenant_doc.get('discount_auto_limit_inr', 200)}. "
+                    f"Follow this updated business context going forward; do NOT speak unless the worker asks."
+                )
+            )
+        except Exception:
+            pass
 
     async def _emit_workflow_result(self, user_text: str, wf: Dict[str, Any]) -> None:
         if wf.get("is_barge_in"):
@@ -344,11 +466,42 @@ class LiveBridgeSession:
             ]
         candidate_models = list(dict.fromkeys([m for m in candidate_models if m]))
 
+        lang_label, sample_greet = _resolve_language_spec(
+            self.preferred_language, self.driver_first_name
+        )
+
+        from app.commercial import get_tenant_settings
+
+        tenant = get_tenant_settings()
+        unit_label = tenant.get("unit_label") or "bags"
+        live_shops = list_all_customers()
+        shop_lines = []
+        for c in live_shops:
+            line = (
+                f"  • {c['name']} (ID: {c['customer_id']}, Area: {c.get('location','')}, Route: {c.get('route','')}, "
+                f"Phone: {c.get('phone','')}, Invoice: {c.get('pending_invoice_id','')}, "
+                f"Expected: {c.get('expected_bags',0)} {unit_label}, Due: Rs {c.get('balance_due',0)}, "
+                f"Credit Limit: Rs {c.get('credit_limit',50000)}"
+            )
+            if c.get("owner_contact"):
+                line += f", Contact: {c['owner_contact']}"
+            if c.get("products_notes"):
+                line += f", Items/Notes: {c['products_notes']}"
+            line += ")"
+            shop_lines.append(line)
+        shops_summary = "\n".join(shop_lines)
+
         personalized_instruction = (
             SYSTEM_INSTRUCTION
-            + f"\n\nCURRENT WORKER CONTEXT:\n"
+            + f"\n\nCOMPANY & BUSINESS USE CASE (CONFIGURED BY OWNER PRIYA):\n"
+            + f"- Company Name: {tenant.get('company_name', 'DeliverEx Wholesale Pvt Ltd')} | Business Type: {tenant.get('business_type', 'Wholesale Distribution')}\n"
+            + f"- Standard Delivery Unit: {unit_label} | Driver Auto-Discount Cap: Rs {tenant.get('discount_auto_limit_inr', 200)}\n"
+            + f"- Owner's Business Use Case & Special Instructions: {tenant.get('business_use_case', '')}\n"
+            + f"\nCURRENT WORKER CONTEXT:\n"
             + f"- The logged-in delivery worker's name is '{self.driver_name}'. ALWAYS address them as '{self.driver_first_name}' (NEVER call them 'Raju' or 'Raju bhai' unless their name actually is Raju!).\n"
-            + f"- Preferred language: {self.preferred_language}. Start in {self.preferred_language} and adapt immediately if they speak another language.\n"
+            + f"- MANDATORY ACTIVE LANGUAGE: {lang_label}. You MUST greet and speak strictly in {lang_label} from the very first word (do NOT speak Hindi or Hinglish when {lang_label} is selected), and only switch if the worker starts speaking a different language.\n"
+            + f"- ACTIVE ROUTE SHOPS (LIVE FROM ERP — RECOGNIZE ALL OF THESE, INCLUDING NEWLY ADDED SHOPS, AND SHARE ANY REQUESTED SHOP DETAILS LIKE CONTACT, PHONE, AREA, ROUTE, DUE, CREDIT LIMIT, OR NOTES):\n{shops_summary}\n"
+            + "- Whenever the driver mentions ANY shop name (even newly added shops or slightly different pronunciation), ALWAYS call `lookup_customer_and_invoice` using the closest matching shop name from the live list above.\n"
         )
 
         config: Dict[str, Any] = {
@@ -410,26 +563,10 @@ class LiveBridgeSession:
 
                         self.last_user_audio_ts = time.perf_counter()
                         self.awaiting_first_audio = True
-                        lang_low = self.preferred_language.lower()
-                        if "తెలుగు" in self.preferred_language or "telugu" in lang_low:
-                            lang_label = "Telugu (తెలుగు)"
-                            sample_greet = f"నమస్తే {self.driver_first_name} గారు, ఏ షాప్‌లో డెలివరీ జరిగింది చెప్పండి?"
-                        elif "हिंदी" in self.preferred_language or "hindi" in lang_low:
-                            lang_label = "Hindi (हिंदी)"
-                            sample_greet = f"नमस्ते {self.driver_first_name} जी, बताइए किस दुकान पर डिलीवरी हुई?"
-                        elif "tanglish" in lang_low or "tamil" in lang_low:
-                            lang_label = "Tanglish (Tamil + English)"
-                            sample_greet = f"Vanakkam {self.driver_first_name} ji, entha shop-la delivery aachu sollunga?"
-                        elif "english" in lang_low:
-                            lang_label = "English"
-                            sample_greet = f"Hello {self.driver_first_name}! Which shop did you just deliver to?"
-                        else:
-                            lang_label = "Hinglish (Hindi + English)"
-                            sample_greet = f"Namaste {self.driver_first_name} ji, bataiye kis shop pe delivery hui?"
                         await session.send_realtime_input(
                             text=(
                                 f"[CALL CONNECTED]: Worker '{self.driver_name}' just started the call and selected language '{lang_label}'. "
-                                f"You MUST greet {self.driver_first_name} strictly in {lang_label} (NOT Hinglish unless Hinglish was selected) "
+                                f"You MUST greet {self.driver_first_name} strictly in {lang_label} (NOT Hinglish/Hindi unless that was selected) "
                                 f"using their exact name '{self.driver_first_name}' (do NOT say Raju unless their name is Raju) "
                                 f"in 1 short friendly sentence like: '{sample_greet}'"
                             )
@@ -476,6 +613,20 @@ class LiveBridgeSession:
                 }
             )
         finally:
+            dur = int(max(0, round(time.monotonic() - self.session_started_ts)))
+            if dur >= 2:
+                try:
+                    from app.commercial import record_usage_metric
+
+                    record_usage_metric(
+                        actor=self.driver_name,
+                        channel="GEMINI_LIVE_VOICE",
+                        duration_sec=dur,
+                        turns=max(1, self.turn_count),
+                        notes=f"Live voice call ({self.preferred_language})",
+                    )
+                except Exception:
+                    pass
             self.closed = True
             self.gemini_session = None
             ACTIVE_SESSIONS.unregister(self)
@@ -554,16 +705,24 @@ class LiveBridgeSession:
                     await self.gemini_session.send_realtime_input(text=prompt_txt)
 
             elif msg_type == "set_language" and self.gemini_session is not None:
-                lang_label = (msg.get("language") or "auto").strip()
+                raw_lang = (msg.get("language") or "auto").strip()
                 self.last_user_audio_ts = time.perf_counter()
                 self.awaiting_first_audio = True
-                if lang_label.lower() == "auto":
+                if raw_lang.lower() == "auto":
                     await self.gemini_session.send_realtime_input(
                         text="[SYSTEM]: Auto-language mode enabled. Match whatever language the driver speaks next."
                     )
                 else:
+                    self.preferred_language = raw_lang
+                    resolved_label, resolved_greet = _resolve_language_spec(
+                        raw_lang, self.driver_first_name
+                    )
                     await self.gemini_session.send_realtime_input(
-                        text=f"[SYSTEM]: The driver switched their preferred language to {lang_label}. Immediately acknowledge in 1 warm short sentence strictly in {lang_label}, and continue speaking ONLY in {lang_label} unless they ask to switch again."
+                        text=(
+                            f"[SYSTEM]: The driver switched their preferred language to {resolved_label}. "
+                            f"Immediately greet/acknowledge {self.driver_first_name} in 1 warm short sentence strictly in {resolved_label} "
+                            f"(for example: '{resolved_greet}'), and continue speaking ONLY in {resolved_label} unless they ask to switch again."
+                        )
                     )
 
             elif msg_type == "force_end_turn" and self.gemini_session is not None:
@@ -596,25 +755,29 @@ class LiveBridgeSession:
 
                     in_tx = getattr(server_content, "input_transcription", None)
                     if in_tx and getattr(in_tx, "text", None):
-                        await self.send_ui(
-                            {
-                                "type": "transcript",
-                                "role": "user",
-                                "text": in_tx.text,
-                                "final": False,
-                            }
-                        )
+                        clean_in = _sanitize_live_transcript(in_tx.text)
+                        if clean_in:
+                            await self.send_ui(
+                                {
+                                    "type": "transcript",
+                                    "role": "user",
+                                    "text": clean_in,
+                                    "final": False,
+                                }
+                            )
 
                     out_tx = getattr(server_content, "output_transcription", None)
                     if out_tx and getattr(out_tx, "text", None):
-                        await self.send_ui(
-                            {
-                                "type": "transcript",
-                                "role": "assistant",
-                                "text": out_tx.text,
-                                "final": False,
-                            }
-                        )
+                        clean_out = _sanitize_live_transcript(out_tx.text)
+                        if clean_out:
+                            await self.send_ui(
+                                {
+                                    "type": "transcript",
+                                    "role": "assistant",
+                                    "text": clean_out,
+                                    "final": False,
+                                }
+                            )
 
                     model_turn = getattr(server_content, "model_turn", None)
                     if model_turn and getattr(model_turn, "parts", None):
@@ -648,6 +811,8 @@ class LiveBridgeSession:
                     for fc in tool_call.function_calls:
                         fn_name = fc.name
                         fn_args = dict(fc.args) if fc.args else {}
+                        if fn_name in {"record_delivery_and_update_ledger", "log_damaged_bags_report"}:
+                            fn_args["driver_name"] = self.driver_name
                         await self.send_ui(
                             {
                                 "type": "tool_call_start",
@@ -657,7 +822,9 @@ class LiveBridgeSession:
                         )
 
                         try:
-                            result_data, meta = execute_tool(fn_name, fn_args, channel="GEMINI_LIVE_VOICE")
+                            result_data, meta = await asyncio.to_thread(
+                                execute_tool, fn_name, fn_args, "GEMINI_LIVE_VOICE"
+                            )
                         except Exception as exc:
                             result_data = {"success": False, "error": str(exc)}
                             meta = {"tool": fn_name, "elapsed_ms": 0.0, "status": "ERROR", "error": str(exc)}
@@ -671,7 +838,8 @@ class LiveBridgeSession:
                                 "meta": meta,
                             }
                         )
-                        await self.send_ui({"type": "erp_state", "state": get_full_state()})
+                        latest_state = await asyncio.to_thread(get_full_state)
+                        await self.send_ui({"type": "erp_state", "state": latest_state})
 
                         function_responses.append(
                             types.FunctionResponse(

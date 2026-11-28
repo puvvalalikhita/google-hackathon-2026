@@ -61,7 +61,108 @@ data class AuthSessionResponse(
 @Serializable
 data class StateEnvelope(
     val state: ErpState = ErpState(),
-    val policies: List<PolicyItem> = emptyList()
+    val policies: List<PolicyItem> = emptyList(),
+    val tenant: TenantSettings? = null,
+    val usage: UsageSummary? = null
+)
+
+@Serializable
+data class TenantSettings(
+    @SerialName("tenant_id") val tenantId: String = "default",
+    @SerialName("company_name") val companyName: String = "DeliverEx Wholesale Pvt Ltd",
+    val gstin: String = "07AABCD1234F1Z5",
+    @SerialName("upi_vpa") val upiVpa: String = "deliverex.ops@icici",
+    val city: String = "New Delhi",
+    val plan: String = "GROWTH",
+    @SerialName("discount_auto_limit_inr") val discountAutoLimitInr: Int = 200,
+    @SerialName("cash_auto_limit_inr") val cashAutoLimitInr: Int = 50000,
+    @SerialName("tally_host_url") val tallyHostUrl: String = "http://127.0.0.1:9000",
+    @SerialName("voice_idle_timeout_sec") val voiceIdleTimeoutSec: Int = 120,
+    @SerialName("monthly_voice_quota_min") val monthlyVoiceQuotaMin: Int = 600,
+    @SerialName("business_type") val businessType: String = "Wholesale Distribution (Cement & Building Materials)",
+    @SerialName("unit_label") val unitLabel: String = "bags",
+    @SerialName("business_use_case") val businessUseCase: String = "Field delivery tracking, spot cash/UPI collection, damaged goods quarantine with photo proof, and manager approval for discounts above limit."
+)
+
+@Serializable
+data class TenantUser(
+    @SerialName("user_id") val userId: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val role: String = "DRIVER"
+)
+
+@Serializable
+data class TenantSettingsEnvelope(
+    val tenant: TenantSettings = TenantSettings(),
+    val policies: List<PolicyItem> = emptyList(),
+    val users: List<TenantUser> = emptyList()
+)
+
+@Serializable
+data class EodSummary(
+    @SerialName("total_deliveries") val totalDeliveries: Int = 0,
+    @SerialName("total_delivered_bags") val totalDeliveredBags: Int = 0,
+    @SerialName("total_damaged_bags") val totalDamagedBags: Int = 0,
+    @SerialName("cash_to_deposit_inr") val cashToDepositInr: Int = 0,
+    @SerialName("upi_reconciled_inr") val upiReconciledInr: Int = 0,
+    @SerialName("total_collections_inr") val totalCollectionsInr: Int = 0,
+    @SerialName("total_discounts_inr") val totalDiscountsInr: Int = 0,
+    @SerialName("pending_approvals_count") val pendingApprovalsCount: Int = 0,
+    @SerialName("total_market_outstanding_inr") val totalMarketOutstandingInr: Int = 0
+)
+
+@Serializable
+data class EodDriverRow(
+    @SerialName("driver_name") val driverName: String = "",
+    val deliveries: Int = 0,
+    @SerialName("delivered_bags") val deliveredBags: Int = 0,
+    @SerialName("damaged_bags") val damagedBags: Int = 0,
+    @SerialName("cash_to_deposit_inr") val cashToDepositInr: Int = 0,
+    @SerialName("discounts_inr") val discountsInr: Int = 0,
+    @SerialName("pending_approvals") val pendingApprovals: Int = 0,
+    val status: String = "READY_TO_SETTLE"
+)
+
+@Serializable
+data class EodReconciliationResponse(
+    @SerialName("generated_at") val generatedAt: String = "",
+    val company: String = "",
+    val summary: EodSummary = EodSummary(),
+    val drivers: List<EodDriverRow> = emptyList()
+)
+
+@Serializable
+data class UsageSummary(
+    val plan: String = "GROWTH",
+    @SerialName("voice_minutes_used") val voiceMinutesUsed: Double = 0.0,
+    @SerialName("monthly_quota_minutes") val monthlyQuotaMinutes: Int = 600,
+    @SerialName("quota_pct") val quotaPct: Double = 0.0,
+    @SerialName("total_turns") val totalTurns: Int = 0,
+    @SerialName("total_sessions") val totalSessions: Int = 0,
+    @SerialName("estimated_cost_inr") val estimatedCostInr: Double = 0.0,
+    @SerialName("idle_timeout_sec") val idleTimeoutSec: Int = 120
+)
+
+@Serializable
+data class UpiLinkResponse(
+    @SerialName("payment_id") val paymentId: String = "",
+    @SerialName("customer_id") val customerId: String = "",
+    @SerialName("customer_name") val customerName: String = "",
+    @SerialName("invoice_id") val invoiceId: String = "",
+    @SerialName("amount_inr") val amountInr: Int = 0,
+    @SerialName("upi_vpa") val upiVpa: String = "",
+    @SerialName("upi_uri") val upiUri: String = "",
+    val status: String = "PENDING"
+)
+
+@Serializable
+data class TallyPushResponse(
+    val ok: Boolean = false,
+    @SerialName("target_url") val targetUrl: String = "",
+    @SerialName("vouchers_sent") val vouchersSent: Int = 0,
+    val error: String? = null,
+    val hint: String? = null
 )
 
 @Serializable
@@ -91,7 +192,12 @@ data class Customer(
     @SerialName("sku_code") val skuCode: String,
     @SerialName("balance_due") val balanceDue: Int,
     @SerialName("credit_limit") val creditLimit: Int,
-    val status: String
+    val status: String,
+    @SerialName("owner_contact") val ownerContact: String = "",
+    @SerialName("products_notes") val productsNotes: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    @SerialName("maps_url") val mapsUrl: String = ""
 )
 
 @Serializable
@@ -185,7 +291,43 @@ data class WhatsAppMetadata(
     @SerialName("sender_label") val senderLabel: String? = null,
     val verified: Boolean = false,
     @SerialName("processing_ms") val processingMs: Double? = null,
-    @SerialName("used_gemini") val usedGemini: Boolean = false
+    @SerialName("used_gemini") val usedGemini: Boolean = false,
+    val transcript: String? = null,
+    @SerialName("english_note") val englishNote: String? = null,
+    @SerialName("detected_language") val detectedLanguage: String? = null,
+    @SerialName("file_name") val fileName: String? = null,
+    @SerialName("mime_type") val mimeType: String? = null,
+    @SerialName("view_once") val viewOnce: Boolean = false,
+    @SerialName("disappear_sec") val disappearSec: Int = 0,
+    @SerialName("expires_at_ts") val expiresAtTs: Double? = null,
+    val expired: Boolean = false,
+    @SerialName("snap_protected") val snapProtected: Boolean = false,
+    @SerialName("forwarded_to_owner") val forwardedToOwner: Boolean = false,
+    @SerialName("viewed_by") val viewedBy: String? = null,
+    @SerialName("channel_scope") val channelScope: String? = null
+)
+
+@Serializable
+data class ActiveP2pCall(
+    @SerialName("call_id") val callId: String = "",
+    val status: String = "ENDED", // RINGING | CONNECTED | ENDED | DECLINED
+    @SerialName("caller_role") val callerRole: String = "DRIVER",
+    @SerialName("caller_name") val callerName: String = "Raju Kumar",
+    @SerialName("callee_role") val calleeRole: String = "MANAGER",
+    @SerialName("callee_name") val calleeName: String = "Priya Sharma",
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("duration_sec") val durationSec: Int = 0
+)
+
+@Serializable
+data class ActiveCallEnvelope(
+    @SerialName("active_call") val activeCall: ActiveP2pCall? = null
+)
+
+@Serializable
+data class CallActionResponse(
+    val ok: Boolean = false,
+    val call: ActiveP2pCall? = null
 )
 
 @Serializable

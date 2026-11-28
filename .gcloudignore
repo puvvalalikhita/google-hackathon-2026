@@ -1,0 +1,15 @@
+.gcloudignore
+.git/
+.gitignore
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+deliverex.db
+deliverex.db-wal
+deliverex.db-shm
+android-app/
+Raju_Bhai_Demo_Video.mp4
+.pytest_cache/
+.vscode/

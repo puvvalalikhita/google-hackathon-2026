@@ -1,0 +1,18 @@
+{
+  "name": "Raju Bhai — Live Voice & Field Ops",
+  "short_name": "Raju Bhai",
+  "description": "Multilingual AI voice-to-voice delivery, Google Maps shop routing, Ledger PDFs, and field operations command center.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#191852",
+  "theme_color": "#191852",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/static/raju-bhai-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

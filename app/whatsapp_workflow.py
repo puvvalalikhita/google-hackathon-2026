@@ -13,12 +13,16 @@ from app.database import (
     find_customer,
     get_full_state,
     get_whatsapp_session,
+    list_all_customers,
     save_whatsapp_session,
+    update_whatsapp_message,
 )
+from app.ntfy_bridge import publish_ntfy_message
 from app.policies import lookup_policies
 from app.tools import LATEST_VISUAL_PROOF, execute_tool, set_latest_visual_proof
+from app.workflows import is_vertex_configured
 
-# Circuit-breaker timestamp: if Gemini fails/times out, skip retrying for 60s so chat stays <15ms
+# Short cooldown timestamp if Gemini temporarily errors
 _GEMINI_COOLDOWN_UNTIL: float = 0.0
 
 
@@ -31,30 +35,35 @@ VALID_INTENTS = {
     "ESCALATE",
     "DAMAGE_REPORT",
     "RECORD_DELIVERY",
+    "GENERAL_NOTE",
 }
 
-EXTRACTION_PROMPT = """You are DeliverEx AI Ops Agent processing a WhatsApp chat message, photo, or voice note from a field delivery driver in India (often Hinglish, Hindi, Tamil/Tanglish, or English).
-Classify the driver's intent and extract entities as strict JSON ONLY (no markdown fences):
+EXTRACTION_PROMPT = """You are DeliverEx AI Ops Agent processing a chat message, photo, or audio voice note from a field delivery worker in ANY language (Hindi, Hinglish, Telugu, Tamil, Tanglish, Marathi, Gujarati, Kannada, Bengali, Malayalam, Punjabi, Urdu, English, etc.).
+Listen/read carefully and return STRICT JSON ONLY (no markdown fences):
 {
-  "intent": "One of: GREETING, CANCEL, CHECK_STATUS, LOOKUP_CUSTOMER, POLICY_CHECK, ESCALATE, DAMAGE_REPORT, RECORD_DELIVERY",
-  "transcript": "verbatim Hinglish/English transcript or message text",
-  "detected_language": "e.g. Hinglish (Hindi + English) or Tanglish (Tamil + English)",
-  "customer_name": "exact shop name if mentioned (Krishna Hardware, Shri Ganesh Stores, Bharat Traders, Murugan Builders) or null if not mentioned",
-  "delivered_bags": integer count of intact bags delivered (null if not stated),
-  "damaged_bags": integer count of damaged/torn bags (0 if none),
-  "cash_received": integer cash received in INR (null if not stated),
-  "discount_requested": integer extra discount requested in INR (0 if none),
-  "notes": "short summary of request, dispute, or context"
+  "intent": "One of: GREETING, CANCEL, CHECK_STATUS, LOOKUP_CUSTOMER, POLICY_CHECK, ESCALATE, DAMAGE_REPORT, RECORD_DELIVERY, GENERAL_NOTE",
+  "transcript": "exact verbatim transcription of what the speaker actually said in their spoken language",
+  "english_note": "short accurate English note for Owner Priya Ma'am summarizing what the worker said",
+  "detected_language": "exact language spoken e.g. Telugu, Hindi, Hinglish, Marathi, Tamil, English",
+  "customer_name": "exact shop name if mentioned (Krishna Hardware, Shri Ganesh Stores, Bharat Traders, Murugan Builders, or any shop name spoken) or null if not mentioned",
+  "delivered_bags": integer count of intact bags actually stated by speaker (null if not stated),
+  "damaged_bags": integer count of damaged/torn bags actually stated (0 if none),
+  "cash_received": integer cash in INR actually stated (null if not stated),
+  "discount_requested": integer discount in INR actually stated (0 if none),
+  "notes": "short accurate operational note for Tally & Owner Priya Ma'am"
 }
-Rules:
-- Use GREETING for hello/hi/namaste/help without an operational request.
+CRITICAL RULES:
+- NEVER invent or assume bag counts, cash amounts, or discounts that the speaker did NOT say!
+- If the speaker says "I delivered 2 bags" (or equivalent in any language), set intent="RECORD_DELIVERY", delivered_bags=2, damaged_bags=0, cash_received=null, discount_requested=0.
+- Use GREETING for hello/hi/namaste/help without an operational update.
 - Use CANCEL for cancel/clear/reset draft.
 - Use CHECK_STATUS when asking for today's summary, pending approvals, or open orders.
 - Use LOOKUP_CUSTOMER when asking about a shop's balance due, invoice, or expected bags without reporting a delivery.
 - Use POLICY_CHECK when asking about discount limits, damage rules, or company SOPs.
-- Use ESCALATE when asking to speak to Manager Priya or reporting a customer refusal/dispute.
+- Use ESCALATE when asking to speak to Manager/Owner Priya or reporting a refusal/dispute.
 - Use DAMAGE_REPORT when reporting/showing torn or damaged bags without logging cash/delivery settlement.
-- Use RECORD_DELIVERY when reporting delivered bags and/or cash received."""
+- Use RECORD_DELIVERY when reporting delivered bags and/or cash received.
+- Use GENERAL_NOTE for any other field message/update meant for Owner Priya Ma'am."""
 
 
 def _safe_int(val: Any, allow_none: bool = False) -> Optional[int]:
@@ -256,14 +265,86 @@ def _sanitize_extracted(
     return {
         "intent": intent,
         "transcript": str(raw.get("transcript") or fallback_text or ""),
+        "english_note": str(raw.get("english_note") or raw.get("notes") or raw.get("transcript") or fallback_text or ""),
         "detected_language": str(raw.get("detected_language") or "Hinglish (Hindi + English)"),
         "customer_name": resolved_cust,
         "delivered_bags": _safe_int(raw.get("delivered_bags"), allow_none=True),
         "damaged_bags": _safe_int(raw.get("damaged_bags"), allow_none=False) or 0,
         "cash_received": _safe_int(raw.get("cash_received"), allow_none=True),
         "discount_requested": _safe_int(raw.get("discount_requested"), allow_none=False) or 0,
-        "notes": str(raw.get("notes") or fallback_text or "Processed via WhatsApp Workflow"),
+        "notes": str(raw.get("notes") or raw.get("english_note") or raw.get("transcript") or fallback_text or "Processed via Ops Chat"),
     }
+
+
+def _normalize_audio_mime(mime_type: str) -> str:
+    m = (mime_type or "audio/mp4").split(";")[0].strip().lower()
+    if m in {"audio/m4a", "audio/x-m4a", "video/mp4", "application/octet-stream"}:
+        return "audio/mp4"
+    return m or "audio/mp4"
+
+
+ACTIVE_FLASH_MODELS = [
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.8-flash",
+]
+
+
+async def transcribe_audio_note(audio_bytes: bytes, mime_type: str = "audio/mp4") -> Dict[str, str]:
+    """Transcribes any language voice note for Manager/Owner or Worker chat playback captions."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key or not audio_bytes:
+        return {"transcript": "", "english_note": "", "detected_language": ""}
+    try:
+        from google import genai
+        from google.genai import types
+
+        model_name = os.getenv("GEMINI_VOICE_NOTE_MODEL", "gemini-3.7-flash").strip()
+        use_vertex = is_vertex_configured(api_key)
+        http_opts = types.HttpOptions(timeout=12000, retry_options=types.HttpRetryOptions(attempts=1))
+        client = (
+            genai.Client(vertexai=True, api_key=api_key, http_options=http_opts)
+            if use_vertex
+            else genai.Client(api_key=api_key, http_options=http_opts)
+        )
+        prompt = (
+            "Listen carefully to this voice message in ANY language (Hindi, Hinglish, Telugu, Tamil, Marathi, Gujarati, Kannada, Bengali, English, etc.). "
+            "Transcribe it accurately in the original spoken language and also provide a short English translation. "
+            'Return strict JSON ONLY: {"transcript": "...", "english_note": "...", "detected_language": "..."}'
+        )
+        parts = [
+            prompt,
+            types.Part.from_bytes(data=audio_bytes, mime_type=_normalize_audio_mime(mime_type)),
+        ]
+        candidates = list(dict.fromkeys([*ACTIVE_FLASH_MODELS, model_name]))
+        for candidate in candidates:
+            try:
+                resp = await asyncio.wait_for(
+                    client.aio.models.generate_content(
+                        model=candidate,
+                        contents=parts,
+                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                    ),
+                    timeout=10.0,
+                )
+                raw = (resp.text or "").strip()
+                if raw.startswith("```"):
+                    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.DOTALL).strip()
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict) and parsed.get("transcript"):
+                    return {
+                        "transcript": str(parsed.get("transcript", "")).strip(),
+                        "english_note": str(parsed.get("english_note", "")).strip(),
+                        "detected_language": str(parsed.get("detected_language", "")).strip(),
+                    }
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return {"transcript": "", "english_note": "", "detected_language": ""}
 
 
 async def _extract_with_gemini_async(
@@ -279,15 +360,24 @@ async def _extract_with_gemini_async(
     resolved_image_url: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     global _GEMINI_COOLDOWN_UNTIL
-    if time.time() < _GEMINI_COOLDOWN_UNTIL:
+    if not audio_bytes and time.time() < _GEMINI_COOLDOWN_UNTIL:
         return None
 
     from google import genai
     from google.genai import types
 
-    parts: List[Any] = [EXTRACTION_PROMPT]
+    from app.commercial import get_tenant_settings
+
+    tenant = get_tenant_settings()
+    live_shop_names = ", ".join(c["name"] for c in list_all_customers())
+    dynamic_prompt = (
+        EXTRACTION_PROMPT
+        + f"\n\nBUSINESS PROFILE: Company '{tenant.get('company_name')}', Type: '{tenant.get('business_type')}', Unit: '{tenant.get('unit_label', 'bags')}', Use Case: '{tenant.get('business_use_case', '')}'"
+        + f"\nLIVE ACTIVE ROUTE SHOPS (match spoken/typed shop names to this live list whenever possible): {live_shop_names}"
+    )
+    parts: List[Any] = [dynamic_prompt]
     if audio_bytes:
-        parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=mime_type or "audio/webm"))
+        parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=_normalize_audio_mime(mime_type)))
     if image_bytes:
         parts.append(types.Part.from_bytes(data=image_bytes, mime_type=image_mime_type or "image/jpeg"))
     elif resolved_image_url and "," in resolved_image_url:
@@ -298,12 +388,14 @@ async def _extract_with_gemini_async(
         except Exception:
             pass
     if text_prompt:
-        parts.append(f"Driver WhatsApp message: {text_prompt}")
+        parts.append(f"Worker Ops Chat message: {text_prompt}")
     if context_prompt:
         parts.append(context_prompt)
 
+    timeout_ms = 12000 if audio_bytes else 6000
+    timeout_sec = 10.0 if audio_bytes else 6.0
     http_opts = types.HttpOptions(
-        timeout=2500,
+        timeout=timeout_ms,
         retry_options=types.HttpRetryOptions(attempts=1),
     )
     client = (
@@ -311,7 +403,7 @@ async def _extract_with_gemini_async(
         if use_vertex
         else genai.Client(api_key=api_key, http_options=http_opts)
     )
-    candidate_models = list(dict.fromkeys([model_name, "gemini-2.5-flash"]))
+    candidate_models = list(dict.fromkeys([*ACTIVE_FLASH_MODELS, model_name]))
     for candidate in candidate_models:
         try:
             resp = await asyncio.wait_for(
@@ -320,7 +412,7 @@ async def _extract_with_gemini_async(
                     contents=parts,
                     config=types.GenerateContentConfig(response_mime_type="application/json"),
                 ),
-                timeout=2.8,
+                timeout=timeout_sec,
             )
             raw_text = (resp.text or "").strip()
             if raw_text.startswith("```"):
@@ -330,7 +422,7 @@ async def _extract_with_gemini_async(
                 return parsed
         except Exception:
             continue
-    _GEMINI_COOLDOWN_UNTIL = time.time() + 60.0
+    _GEMINI_COOLDOWN_UNTIL = time.time() + 5.0
     return None
 
 
@@ -358,6 +450,8 @@ class WhatsAppWorkflowEngine:
         image_data_url: Optional[str] = None,
         active_store: Optional[str] = None,
         send_outbound_fn=None,
+        view_once: bool = False,
+        disappear_sec: int = 0,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         session_id = sender_phone.strip() or "default"
@@ -370,9 +464,10 @@ class WhatsAppWorkflowEngine:
             resolved_image_url = f"data:{image_mime_type or 'image/jpeg'};base64,{b64_img}"
 
         audio_data_url: Optional[str] = None
+        norm_audio_mime = _normalize_audio_mime(mime_type)
         if audio_bytes:
             b64_aud = base64.b64encode(audio_bytes).decode("ascii")
-            audio_data_url = f"data:{mime_type or 'audio/webm'};base64,{b64_aud}"
+            audio_data_url = f"data:{norm_audio_mime};base64,{b64_aud}"
 
         # Normalize incoming message type & body
         if resolved_image_url:
@@ -381,15 +476,26 @@ class WhatsAppWorkflowEngine:
             incoming_media = resolved_image_url
         elif audio_bytes:
             incoming_type = "audio"
-            incoming_body = clean_text or "🎤 [WhatsApp Voice Note]"
+            incoming_body = clean_text or "🎤 Voice Message (Tap ▶️ to play)"
             incoming_media = audio_data_url
         else:
             incoming_type = "text"
-            incoming_body = (
-                clean_text
-                or "20 bags cement Krishna Hardware pe deliver kar diya, 15000 cash received, aur uncle 500 special discount maang rahe hain"
-            )
+            incoming_body = clean_text or "Hello"
             incoming_media = None
+
+        msg_meta: Dict[str, Any] = {"channel_scope": "ai_helper"}
+        if sender_phone:
+            msg_meta["sender_phone"] = sender_phone
+        if audio_bytes:
+            msg_meta["mime_type"] = norm_audio_mime
+            msg_meta["audio_size_bytes"] = len(audio_bytes)
+        if view_once:
+            msg_meta["view_once"] = True
+            msg_meta["snap_protected"] = True
+        if disappear_sec and int(disappear_sec) > 0:
+            msg_meta["disappear_sec"] = int(disappear_sec)
+            msg_meta["expires_at_ts"] = time.time() + int(disappear_sec)
+            msg_meta["snap_protected"] = True
 
         driver_msg_record = add_whatsapp_message(
             sender="driver",
@@ -397,7 +503,7 @@ class WhatsAppWorkflowEngine:
             msg_type=incoming_type,
             driver_name=driver_name,
             media_data_url=incoming_media,
-            metadata={"sender_phone": sender_phone} if sender_phone else None,
+            metadata=msg_meta or None,
         )
 
         # Duplicate-tap / webhook-retry idempotency check (3-second window on identical mutating message)
@@ -422,7 +528,7 @@ class WhatsAppWorkflowEngine:
                 body=reply_text,
                 msg_type="text",
                 driver_name="DeliverEx Ops",
-                metadata={"intent": "DUPLICATE_GUARD", "processing_ms": total_ms},
+                metadata={"intent": "DUPLICATE_GUARD", "processing_ms": total_ms, "channel_scope": "ai_helper"},
             )
             return {
                 "intent": "DUPLICATE_GUARD",
@@ -445,11 +551,10 @@ class WhatsAppWorkflowEngine:
         workflow_stage = session.get("workflow_stage") or "IDLE"
         pending_draft = dict(session.get("pending_draft") or {})
 
-        # Multimodal Gemini extraction with instant offline fallback
+        # Multimodal Gemini extraction (works in ANY spoken language!)
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
-        model_name = os.getenv("GEMINI_VOICE_NOTE_MODEL", "gemini-3.8-flash").strip()
-        use_vertex_env = os.getenv("USE_VERTEX_AI", "").strip().lower()
-        use_vertex = (use_vertex_env == "true") or (use_vertex_env != "false" and api_key.startswith("AQ."))
+        model_name = os.getenv("GEMINI_VOICE_NOTE_MODEL", "gemini-3.7-flash").strip()
+        use_vertex = is_vertex_configured(api_key)
         offline_only = os.getenv("WHATSAPP_OFFLINE_ONLY", "false").strip().lower() == "true"
 
         raw_extracted: Optional[Dict[str, Any]] = None
@@ -468,7 +573,7 @@ class WhatsAppWorkflowEngine:
                 text_prompt=clean_text,
                 context_prompt=context_prompt,
                 audio_bytes=audio_bytes,
-                mime_type=mime_type,
+                mime_type=norm_audio_mime,
                 image_bytes=image_bytes,
                 image_mime_type=image_mime_type,
                 resolved_image_url=resolved_image_url,
@@ -476,17 +581,51 @@ class WhatsAppWorkflowEngine:
             if raw_extracted:
                 used_gemini = True
 
+        audio_untranscribed = False
         if raw_extracted:
             extracted = _sanitize_extracted(raw_extracted, clean_text, context_store)
-        else:
-            heuristic_input = (
-                clean_text
-                or (
-                    "2 torn bags photo proof"
-                    if resolved_image_url
-                    else "20 bags cement Krishna Hardware pe deliver kar diya, 15000 cash received, aur uncle 500 special discount maang rahe hain"
+            if audio_bytes and extracted.get("transcript"):
+                tr = extracted["transcript"].strip()
+                eng = (extracted.get("english_note") or "").strip()
+                lang = extracted.get("detected_language") or "Detected"
+                display_body = f'🎤 "{tr}"'
+                if eng and eng.lower() != tr.lower():
+                    display_body += f"\n📝 Note for Priya Ma'am ({lang}): {eng}"
+                updated_rec = update_whatsapp_message(
+                    driver_msg_record["msg_id"],
+                    body=display_body,
+                    metadata_updates={
+                        "transcript": tr,
+                        "english_note": eng or tr,
+                        "detected_language": lang,
+                        "forwarded_to_owner": True,
+                        "used_gemini": True,
+                    },
                 )
+                if updated_rec:
+                    driver_msg_record = updated_rec
+        elif audio_bytes and not clean_text:
+            # NEVER fabricate a fake 20-bag / Rs 500 discount delivery when audio transcription fails!
+            audio_untranscribed = True
+            extracted = {
+                "intent": "GENERAL_NOTE",
+                "transcript": "",
+                "english_note": "Voice message sent by worker (replay audio to listen).",
+                "detected_language": "Voice Audio",
+                "customer_name": context_store,
+                "delivered_bags": None,
+                "damaged_bags": 0,
+                "cash_received": None,
+                "discount_requested": 0,
+                "notes": "Voice note saved & forwarded to Priya Ma'am",
+            }
+            update_whatsapp_message(
+                driver_msg_record["msg_id"],
+                body="🎤 Voice Message (Tap ▶️ to play • Sent to Priya Ma'am)",
+                metadata_updates={"forwarded_to_owner": True, "used_gemini": False},
             )
+        else:
+            heuristic_input = clean_text or ("2 torn bags photo proof" if resolved_image_url else "hello")
             extracted = heuristic_extract(
                 heuristic_input,
                 has_audio=bool(audio_bytes),
@@ -494,6 +633,7 @@ class WhatsAppWorkflowEngine:
                 workflow_stage=workflow_stage,
                 session_customer=context_store,
             )
+            extracted["english_note"] = extracted.get("notes") or heuristic_input
 
         intent = extracted["intent"]
         cust_res: Dict[str, Any] = {}
@@ -514,6 +654,22 @@ class WhatsAppWorkflowEngine:
                 next_customer_id = None
                 next_draft = {}
                 reply_text = "👍 Draft & workflow clear kar diya hai. Aap naya delivery update ya query bhej sakte ho."
+
+            elif intent == "GENERAL_NOTE":
+                next_stage = workflow_stage
+                if audio_untranscribed:
+                    reply_text = (
+                        "🎤 Voice message saved & sent to Priya Ma'am (Owner) — tap ▶️ above to listen back.\n"
+                        "AI couldn't catch exact bag/cash numbers clearly in this clip. Speak again or type the numbers (e.g. \"2 bags delivered\") to update Tally."
+                    )
+                else:
+                    lang = extracted.get("detected_language") or "Detected"
+                    eng_note = extracted.get("english_note") or extracted.get("transcript") or clean_text
+                    reply_text = (
+                        f"📝 Noted & forwarded to Priya Ma'am (Owner) [{lang}]:\n"
+                        f"\"{eng_note}\"\n"
+                        "Priya Ma'am can replay your voice note and reply with bills, ledgers, or a direct call."
+                    )
 
             elif intent == "GREETING":
                 next_stage = "IDLE" if workflow_stage == "IDLE" else workflow_stage
@@ -557,13 +713,25 @@ class WhatsAppWorkflowEngine:
                     next_customer_id = cust_res["customer_id"]
                     next_stage = "STORE_SELECTED"
                     next_draft = {}
+                    from app.commercial import get_tenant_settings
+
+                    unit_lbl = get_tenant_settings().get("unit_label") or "bags"
+                    extra_lines = []
+                    if cust_res.get("owner_contact"):
+                        extra_lines.append(f"Contact: {cust_res['owner_contact']} ({cust_res.get('phone', '')})")
+                    elif cust_res.get("phone"):
+                        extra_lines.append(f"Phone: {cust_res['phone']}")
+                    if cust_res.get("location"):
+                        extra_lines.append(f"Location: {cust_res['location']} • Route: {cust_res['route']}")
+                    if cust_res.get("products_notes"):
+                        extra_lines.append(f"Notes/Items: {cust_res['products_notes']}")
+                    extra_block = ("\n" + "\n".join(extra_lines)) if extra_lines else ""
                     reply_text = (
-                        f"🧾 {cust_res['name']} ({cust_res['customer_id']})\n"
-                        f"Invoice: {cust_res['pending_invoice_id']} • Route: {cust_res['route']}\n"
-                        f"Expected: {cust_res['expected_bags']} bags ({cust_res['sku_code']})\n"
-                        f"Invoice Amount: Rs {cust_res['invoice_amount_inr']:,}\n"
-                        f"Balance Due: Rs {cust_res['balance_due_inr']:,}\n\n"
-                        "Delivery update bhejne ke liye bas bags aur cash likh dein (jaise: \"20 bags delivered, 15000 cash\")."
+                        f"🧾 {cust_res['name']} ({cust_res['customer_id']})"
+                        f"{extra_block}\n"
+                        f"Invoice: {cust_res['pending_invoice_id']} • Expected: {cust_res['expected_bags']} {unit_lbl}\n"
+                        f"Balance Due: Rs {cust_res['balance_due_inr']:,} • Credit Limit: Rs {cust_res.get('credit_limit_inr', 50000):,}\n\n"
+                        f"Delivery update bhejne ke liye bas {unit_lbl} aur cash likh dein."
                     )
                 else:
                     state_now = get_full_state()
@@ -800,6 +968,18 @@ class WhatsAppWorkflowEngine:
             if send_outbound_fn
             else {"sent_live": False, "mode": "SIMULATED_WHATSAPP_CARD"}
         )
+
+        # Only notify Priya Ma'am for real escalations/approvals (NOT private AI assistant Q&A)
+        if intent in {"DAMAGE_REPORT", "ESCALATE"} or erp_res.get("needs_manager_approval"):
+            owner_note = extracted.get("english_note") or extracted.get("transcript") or clean_text or "Field alert"
+            asyncio.create_task(
+                publish_ntfy_message(
+                    title=f"⚠️ {driver_name} -> Priya Ma'am Approval/Alert",
+                    message=f"{owner_note}\n\n{reply_text[:240]}",
+                    tags=["warning", "raju-approval"],
+                    priority="high",
+                )
+            )
         total_ms = round((time.perf_counter() - t0) * 1000)
 
         add_whatsapp_message(
@@ -817,6 +997,8 @@ class WhatsAppWorkflowEngine:
                 "approval_id": (erp_res.get("approval") or {}).get("approval_id") or erp_res.get("approval_id"),
                 "receipt_id": (erp_res.get("receipt") or {}).get("receipt_id"),
                 "policies": [p["id"] for p in policies],
+                "channel_scope": "ai_helper",
+                "sender_label": "Raju Bhai AI Assistant",
             },
         )
 

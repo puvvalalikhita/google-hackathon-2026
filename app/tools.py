@@ -11,6 +11,7 @@ from app.database import (
     db_record_delivery,
     find_customer,
     get_full_state,
+    list_all_customers,
 )
 from app.policies import lookup_policies
 
@@ -204,8 +205,13 @@ def execute_tool(
         cust = find_customer(args.get("customer_name", ""))
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
         if not cust:
+            available = [c["name"] for c in list_all_customers()]
             return (
-                {"found": False, "message": f"No customer matched '{args.get('customer_name')}'."},
+                {
+                    "found": False,
+                    "message": f"No customer matched '{args.get('customer_name')}'.",
+                    "available_shops": available,
+                },
                 {"tool": name, "elapsed_ms": elapsed_ms, "status": "NOT_FOUND"},
             )
         LATEST_VISUAL_PROOF["customer_name"] = cust["name"]
@@ -214,6 +220,8 @@ def execute_tool(
                 "found": True,
                 "customer_id": cust["customer_id"],
                 "name": cust["name"],
+                "owner_contact": cust.get("owner_contact") or "",
+                "phone": cust.get("phone") or "",
                 "location": cust["location"],
                 "route": cust["route"],
                 "pending_invoice_id": cust["pending_invoice_id"],
@@ -221,6 +229,12 @@ def execute_tool(
                 "expected_bags": cust["expected_bags"],
                 "sku_code": cust["sku_code"],
                 "balance_due_inr": cust["balance_due"],
+                "credit_limit_inr": cust.get("credit_limit", 50000),
+                "products_notes": cust.get("products_notes") or "",
+                "status": cust.get("status") or "OUT_FOR_DELIVERY",
+                "latitude": cust.get("latitude"),
+                "longitude": cust.get("longitude"),
+                "maps_url": cust.get("maps_url") or "",
             },
             {"tool": name, "elapsed_ms": elapsed_ms, "status": "OK", "customer": cust},
         )
@@ -275,7 +289,7 @@ def execute_tool(
             )
         LATEST_VISUAL_PROOF["customer_name"] = cust["name"]
 
-        delivered = max(0, _safe_int(args.get("delivered_bags"), cust["expected_bags"]))
+        delivered = max(0, _safe_int(args.get("delivered_bags"), 0))
         damaged = max(0, _safe_int(args.get("damaged_bags"), 0))
         cash = max(0, _safe_int(args.get("cash_received"), 0))
         discount = max(0, _safe_int(args.get("discount_requested"), 0))

@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from google import genai
 from google.genai import types
 
-from app.database import BASE_DIR, check_db_health, find_customer, get_full_state
+from app.database import BASE_DIR, check_db_health, find_customer, get_full_state, list_all_customers
 from app.i18n import DEFAULT_LANG, LANG_CODES, LANG_LABELS, detect_language, normalize_for_parsing, say
 from app.policies import COMPANY_POLICIES, lookup_policies
 from app.tools import LATEST_VISUAL_PROOF, execute_tool, set_latest_visual_proof
@@ -323,7 +323,12 @@ async def extract_driver_intent(
         and time.monotonic() >= _GEMINI_COOLDOWN_UNTIL
         and (audio_bytes or image_bytes or image_data_url or clean_text)
     ):
-        parts: List[Any] = [EXTRACTION_PROMPT]
+        live_shop_names = ", ".join(c["name"] for c in list_all_customers())
+        dynamic_prompt = (
+            EXTRACTION_PROMPT
+            + f"\n\nLIVE ACTIVE ROUTE SHOPS (always match spoken/typed shop names to this live list): {live_shop_names}"
+        )
+        parts: List[Any] = [dynamic_prompt]
         if audio_bytes:
             parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=mime_type or "audio/webm"))
         if image_bytes:

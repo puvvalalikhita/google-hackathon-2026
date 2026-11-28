@@ -18,9 +18,15 @@ class ServerPreferences(context: Context) {
         }
 
     var themeKey: String
-        get() = prefs.getString(KEY_THEME, "gold") ?: "gold"
+        get() = prefs.getString(KEY_THEME, "khatabook") ?: "khatabook"
         set(value) {
             prefs.edit().putString(KEY_THEME, value).apply()
+        }
+
+    var darkMode: Boolean
+        get() = prefs.getBoolean(KEY_DARK_MODE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DARK_MODE, value).apply()
         }
 
     var driverName: String
@@ -68,6 +74,7 @@ class ServerPreferences(context: Context) {
     companion object {
         private const val KEY_BASE_URL = "base_url"
         private const val KEY_THEME = "theme_key"
+        private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_DRIVER_NAME = "driver_name"
         private const val KEY_ACTIVE_STORE = "active_store"
         private const val KEY_OFFLINE_DEMO = "offline_demo_mode"

@@ -3,12 +3,17 @@ package com.deliverex.live.data.remote
 import com.deliverex.live.data.model.AgentWorkflowResponse
 import com.deliverex.live.data.model.ApprovalDecisionResponse
 import com.deliverex.live.data.model.AuthSessionResponse
+import com.deliverex.live.data.model.EodReconciliationResponse
 import com.deliverex.live.data.model.ErpState
 import com.deliverex.live.data.model.GoLiveCheckItem
 import com.deliverex.live.data.model.GoLiveCheckResponse
 import com.deliverex.live.data.model.HealthResponse
 import com.deliverex.live.data.model.OwnerLoginResponse
 import com.deliverex.live.data.model.StateEnvelope
+import com.deliverex.live.data.model.TallyPushResponse
+import com.deliverex.live.data.model.TenantSettingsEnvelope
+import com.deliverex.live.data.model.UpiLinkResponse
+import com.deliverex.live.data.model.UsageSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -46,6 +51,14 @@ class DeliverExApiClient(
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
+        .build()
+
+    // Dedicated WebSocket client with infinite readTimeout so live voice & VoIP calls never drop on silence
+    val wsHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
@@ -263,10 +276,14 @@ class DeliverExApiClient(
         text: String? = null,
         imageDataUrl: String? = null,
         activeStore: String? = null,
-        driverName: String = "Raju Kumar"
+        driverName: String = "Raju Kumar",
+        viewOnce: Boolean = false,
+        disappearSec: Int = 0
     ): JsonObject = withContext(Dispatchers.IO) {
         val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("driver_name", driverName)
+            .addFormDataPart("view_once", viewOnce.toString())
+            .addFormDataPart("disappear_sec", disappearSec.toString())
         if (!text.isNullOrBlank()) builder.addFormDataPart("text", text)
         if (!imageDataUrl.isNullOrBlank()) builder.addFormDataPart("image_data_url", imageDataUrl)
         if (!activeStore.isNullOrBlank()) builder.addFormDataPart("active_store", activeStore)
@@ -285,6 +302,87 @@ class DeliverExApiClient(
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
             json.parseToJsonElement(body).jsonObject
+        }
+    }
+
+    suspend fun sendManagerChatMessage(
+        text: String? = null,
+        audioFile: File? = null,
+        documentBytes: ByteArray? = null,
+        documentName: String? = null,
+        documentMime: String = "application/pdf",
+        attachmentPreset: String = "",
+        senderName: String = "Priya Sharma (Owner)",
+        viewOnce: Boolean = false,
+        disappearSec: Int = 0
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("sender_name", senderName)
+            .addFormDataPart("attachment_preset", attachmentPreset)
+            .addFormDataPart("view_once", viewOnce.toString())
+            .addFormDataPart("disappear_sec", disappearSec.toString())
+        if (!text.isNullOrBlank()) builder.addFormDataPart("text", text)
+        if (audioFile != null && audioFile.exists()) {
+            builder.addFormDataPart(
+                "audio",
+                audioFile.name,
+                audioFile.asRequestBody("audio/mp4".toMediaType())
+            )
+        }
+        if (documentBytes != null && documentBytes.isNotEmpty()) {
+            val safeName = documentName?.ifBlank { "Document.pdf" } ?: "Document.pdf"
+            val mediaType = runCatching { documentMime.toMediaType() }.getOrElse { "application/octet-stream".toMediaType() }
+            builder.addFormDataPart(
+                "document",
+                safeName,
+                documentBytes.toRequestBody(mediaType)
+            )
+        }
+        val req = Request.Builder()
+            .url(url("/api/chat/manager-send"))
+            .withOwnerAuth()
+            .post(builder.build())
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.parseToJsonElement(body).jsonObject
+        }
+    }
+
+    suspend fun consumeSnapMessage(msgId: String, viewer: String): JsonObject = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("viewer", viewer) }.toString()
+        val req = Request.Builder()
+            .url(url("/api/chat/messages/$msgId/consume"))
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.parseToJsonElement(body).jsonObject
+        }
+    }
+
+    suspend fun downloadMediaToFile(mediaUrlOrDataUrl: String, destFile: File): File = withContext(Dispatchers.IO) {
+        if (mediaUrlOrDataUrl.startsWith("data:") && mediaUrlOrDataUrl.contains(",")) {
+            val b64 = mediaUrlOrDataUrl.substringAfter(",")
+            val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+            destFile.parentFile?.mkdirs()
+            destFile.writeBytes(bytes)
+            return@withContext destFile
+        }
+        val fullUrl = if (mediaUrlOrDataUrl.startsWith("http://") || mediaUrlOrDataUrl.startsWith("https://")) {
+            mediaUrlOrDataUrl
+        } else {
+            url(mediaUrlOrDataUrl)
+        }
+        val req = Request.Builder().url(fullUrl).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val bytes = resp.body?.bytes() ?: error("Empty media response")
+            destFile.parentFile?.mkdirs()
+            destFile.writeBytes(bytes)
+            destFile
         }
     }
 
@@ -309,6 +407,327 @@ class DeliverExApiClient(
             .build()
         httpClient.newCall(req).execute().use { resp ->
             resp.isSuccessful
+        }
+    }
+
+    // --- PHASE 1–3 COMMERCIAL SAAS APIS ---
+    suspend fun roleLogin(role: String, pin: String): OwnerLoginResponse = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("role", role)
+            put("pin", pin)
+        }.toString()
+        val req = Request.Builder()
+            .url(url("/api/auth/role-login"))
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException("Invalid PIN for $role")
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<OwnerLoginResponse>(body)
+        }
+    }
+
+    suspend fun fetchTenantSettings(): TenantSettingsEnvelope = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/tenant/settings")).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<TenantSettingsEnvelope>(body)
+        }
+    }
+
+    suspend fun updateTenantSettings(
+        companyName: String,
+        gstin: String,
+        upiVpa: String,
+        discountLimitInr: Int,
+        tallyHostUrl: String,
+        idleTimeoutSec: Int,
+        businessType: String = "",
+        unitLabel: String = "bags",
+        businessUseCase: String = ""
+    ): TenantSettingsEnvelope = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("company_name", companyName)
+            put("gstin", gstin)
+            put("upi_vpa", upiVpa)
+            put("discount_auto_limit_inr", discountLimitInr)
+            put("tally_host_url", tallyHostUrl)
+            put("voice_idle_timeout_sec", idleTimeoutSec)
+            if (businessType.isNotBlank()) put("business_type", businessType.trim())
+            if (unitLabel.isNotBlank()) put("unit_label", unitLabel.trim())
+            if (businessUseCase.isNotBlank()) put("business_use_case", businessUseCase.trim())
+        }.toString()
+        val req = Request.Builder()
+            .url(url("/api/tenant/settings"))
+            .withOwnerAuth()
+            .put(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<TenantSettingsEnvelope>(body)
+        }
+    }
+
+    suspend fun createCustomer(
+        name: String,
+        customerId: String? = null,
+        ownerContact: String = "",
+        location: String = "Local Wholesale Market",
+        route: String = "Route-1",
+        phone: String = "+91-98000-00000",
+        expectedBags: Int = 20,
+        balanceDue: Int = 10000,
+        creditLimit: Int = 50000,
+        productsNotes: String = "",
+        latitude: Double? = null,
+        longitude: Double? = null,
+        mapsUrl: String = ""
+    ): String = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            if (!customerId.isNullOrBlank()) put("customer_id", customerId.trim())
+            put("name", name.trim())
+            put("owner_contact", ownerContact.trim())
+            put("location", location.trim().ifBlank { "Local Wholesale Market" })
+            put("route", route.trim().ifBlank { "Route-1" })
+            put("phone", phone.trim().ifBlank { "+91-98000-00000" })
+            put("expected_bags", expectedBags.coerceAtLeast(1))
+            put("invoice_amount", balanceDue.coerceAtLeast(0))
+            put("balance_due", balanceDue.coerceAtLeast(0))
+            put("credit_limit", creditLimit.coerceAtLeast(0))
+            put("products_notes", productsNotes.trim())
+            if (latitude != null) put("latitude", latitude)
+            if (longitude != null) put("longitude", longitude)
+            if (mapsUrl.isNotBlank()) put("maps_url", mapsUrl.trim())
+        }.toString()
+        val req = Request.Builder()
+            .url(url("/api/onboarding/customers"))
+            .withOwnerAuth()
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            val obj = json.parseToJsonElement(body).jsonObject
+            obj["customer"]?.jsonObject?.get("name")?.jsonPrimitive?.content ?: name.trim()
+        }
+    }
+
+    suspend fun importCustomersCsv(csvText: String): Int = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("csv_text", csvText) }.toString()
+        val req = Request.Builder()
+            .url(url("/api/onboarding/customers/csv"))
+            .withOwnerAuth()
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            val obj = json.parseToJsonElement(body).jsonObject
+            obj["imported_count"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0
+        }
+    }
+
+    suspend fun fetchEodReconciliation(): EodReconciliationResponse = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/reconciliation/eod")).withOwnerAuth().get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<EodReconciliationResponse>(body)
+        }
+    }
+
+    suspend fun exportEodCsv(): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/reconciliation/eod.csv")).withOwnerAuth().get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            body
+        }
+    }
+
+    suspend fun pushToTallyHttp(tallyUrl: String): TallyPushResponse = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("tally_host_url", tallyUrl) }.toString()
+        val req = Request.Builder()
+            .url(url("/api/tally/push"))
+            .withOwnerAuth()
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<TallyPushResponse>(body)
+        }
+    }
+
+    suspend fun fetchUsageSummary(): UsageSummary = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/usage/summary")).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<UsageSummary>(body)
+        }
+    }
+
+    suspend fun createUpiLink(customerId: String, amountInr: Int? = null): UpiLinkResponse = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("customer_id", customerId)
+            if (amountInr != null && amountInr > 0) put("amount_inr", amountInr)
+        }.toString()
+        val req = Request.Builder()
+            .url(url("/api/payments/upi-link"))
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<UpiLinkResponse>(body)
+        }
+    }
+
+    suspend fun confirmUpiPayment(paymentId: String): Boolean = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("payment_id", paymentId) }.toString()
+        val req = Request.Builder()
+            .url(url("/api/payments/upi-confirm"))
+            .withOwnerAuth()
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 401) throw OwnerAuthRequiredException()
+            resp.isSuccessful
+        }
+    }
+
+    suspend fun downloadLatestReceiptPdf(destFile: File): File = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/receipts/latest/pdf")).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val bytes = resp.body?.bytes() ?: error("Empty PDF response")
+            destFile.parentFile?.mkdirs()
+            destFile.writeBytes(bytes)
+            destFile
+        }
+    }
+
+    suspend fun sendDirectChatMessage(
+        senderRole: String,
+        senderName: String,
+        text: String? = null,
+        audioFile: File? = null,
+        documentBytes: ByteArray? = null,
+        documentName: String? = null,
+        documentMime: String = "application/pdf",
+        attachmentPreset: String = "",
+        viewOnce: Boolean = false,
+        disappearSec: Int = 0
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("sender_role", senderRole)
+            .addFormDataPart("sender_name", senderName)
+            .addFormDataPart("attachment_preset", attachmentPreset)
+            .addFormDataPart("view_once", viewOnce.toString())
+            .addFormDataPart("disappear_sec", disappearSec.toString())
+        if (!text.isNullOrBlank()) builder.addFormDataPart("text", text)
+        if (audioFile != null && audioFile.exists()) {
+            builder.addFormDataPart(
+                "audio",
+                audioFile.name,
+                audioFile.asRequestBody("audio/mp4".toMediaType())
+            )
+        }
+        if (documentBytes != null && documentBytes.isNotEmpty()) {
+            val safeName = documentName?.ifBlank { "Document.pdf" } ?: "Document.pdf"
+            val mediaType = runCatching { documentMime.toMediaType() }.getOrElse { "application/octet-stream".toMediaType() }
+            builder.addFormDataPart("document", safeName, documentBytes.toRequestBody(mediaType))
+        }
+        val req = Request.Builder()
+            .url(url("/api/chat/direct-send"))
+            .withOwnerAuth()
+            .post(builder.build())
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.parseToJsonElement(body).jsonObject
+        }
+    }
+
+    suspend fun fetchActiveP2pCall(): com.deliverex.live.data.model.ActiveP2pCall? = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/call/active")).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use null
+            val body = resp.body?.string().orEmpty()
+            if (body.isBlank()) return@use null
+            json.decodeFromString<com.deliverex.live.data.model.ActiveCallEnvelope>(body).activeCall
+        }
+    }
+
+    suspend fun initiateP2pCall(
+        callerRole: String,
+        callerName: String,
+        calleeRole: String,
+        calleeName: String
+    ): com.deliverex.live.data.model.ActiveP2pCall = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("caller_role", callerRole)
+            put("caller_name", callerName)
+            put("callee_role", calleeRole)
+            put("callee_name", calleeName)
+        }.toString()
+        val req = Request.Builder()
+            .url(url("/api/call/initiate"))
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<com.deliverex.live.data.model.CallActionResponse>(body).call
+                ?: error("Call initiation failed")
+        }
+    }
+
+    suspend fun acceptP2pCall(callId: String, acceptorName: String): com.deliverex.live.data.model.ActiveP2pCall = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject { put("acceptor_name", acceptorName) }.toString()
+        val req = Request.Builder()
+            .url(url("/api/call/$callId/accept"))
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) error("HTTP ${resp.code}: $body")
+            json.decodeFromString<com.deliverex.live.data.model.CallActionResponse>(body).call
+                ?: error("Could not accept call")
+        }
+    }
+
+    suspend fun endP2pCall(callId: String, endedBy: String, reason: String = "ended"): Boolean = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("ended_by", endedBy)
+            put("reason", reason)
+        }.toString()
+        val req = Request.Builder()
+            .url(url("/api/call/$callId/end"))
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        httpClient.newCall(req).execute().use { resp -> resp.isSuccessful }
+    }
+
+    suspend fun downloadLedgerStatementPdf(destFile: File): File = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url(url("/api/ledger/export/ledger.pdf")).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val bytes = resp.body?.bytes() ?: error("Empty Ledger PDF response")
+            destFile.parentFile?.mkdirs()
+            destFile.writeBytes(bytes)
+            destFile
         }
     }
 }
