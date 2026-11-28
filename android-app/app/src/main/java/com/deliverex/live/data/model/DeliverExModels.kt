@@ -70,6 +70,7 @@ data class StateEnvelope(
 data class TenantSettings(
     @SerialName("tenant_id") val tenantId: String = "default",
     @SerialName("company_name") val companyName: String = "DeliverEx Wholesale Pvt Ltd",
+    @SerialName("owner_name") val ownerName: String = "Priya Sharma",
     val gstin: String = "07AABCD1234F1Z5",
     @SerialName("upi_vpa") val upiVpa: String = "deliverex.ops@icici",
     val city: String = "New Delhi",

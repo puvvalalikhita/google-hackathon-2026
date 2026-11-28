@@ -288,13 +288,14 @@ fun DeliverExRootApp(
             if (!state.onboardingCompleted) {
                 LoginScreen(
                     initialName = state.driverName,
+                    initialOwnerName = state.ownerActor.ifBlank { state.tenantSettings.ownerName },
                     initialLanguage = state.preferredLanguage,
                     onWorkerLogin = { name, lang ->
                         vm.loginAsWorker(name, lang)
                         selectedTab = 0
                     },
-                    onManagerLogin = { pin, onResult ->
-                        vm.loginAsManager(pin) { ok, err ->
+                    onManagerLogin = { ownerName, pin, onResult ->
+                        vm.loginAsManager(ownerName, pin) { ok, err ->
                             if (ok) selectedTab = 2
                             onResult(ok, err)
                         }
@@ -329,7 +330,7 @@ fun DeliverExRootApp(
                                     Column {
                                         Text(
                                             text = when (state.userRole) {
-                                                "MANAGER" -> "Priya Sharma"
+                                                "MANAGER" -> state.ownerActor.ifBlank { state.tenantSettings.ownerName }.ifBlank { "Owner" }
                                                 "DEMO" -> "Raju Bhai • Demo"
                                                 else -> state.driverName.ifBlank { "Raju Bhai" }
                                             },
@@ -500,8 +501,8 @@ fun DeliverExRootApp(
                                     state = state,
                                     onRefreshCommercial = { vm.refreshCommercialHub() },
                                     onToggleDemoControls = { vm.toggleDemoControls() },
-                                    onSaveTenantSettings = { name, gstin, vpa, limit, tally, idle, bizType, unitLbl, useCase ->
-                                        vm.saveTenantSettings(name, gstin, vpa, limit, tally, idle, bizType, unitLbl, useCase)
+                                    onSaveTenantSettings = { name, gstin, vpa, limit, tally, idle, bizType, unitLbl, useCase, ownerName ->
+                                        vm.saveTenantSettings(name, gstin, vpa, limit, tally, idle, bizType, unitLbl, useCase, ownerName)
                                     },
                                     onAddDeliveryShop = { cid, name, owner, loc, route, phone, bags, bal, credit, notes, lat, lng, mapsUrl ->
                                         vm.addDeliveryShop(cid, name, owner, loc, route, phone, bags, bal, credit, notes, lat, lng, mapsUrl)
@@ -553,6 +554,7 @@ fun DeliverExRootApp(
 
         if (state.showOwnerPinDialog) {
             OwnerPinDialog(
+                ownerName = state.ownerActor.ifBlank { state.tenantSettings.ownerName },
                 onUnlock = { pin -> vm.unlockOwnerWithPin(pin) },
                 onDismiss = { vm.dismissOwnerPinDialog() }
             )
@@ -694,16 +696,18 @@ fun DeliverExRootApp(
         }
 
         if (showSettings) {
+            val isMgr = state.userRole == "MANAGER"
             ServerAndPrivacyDialog(
                 currentUrl = state.baseUrl,
-                currentDriverName = state.driverName,
+                currentDriverName = if (isMgr) state.ownerActor.ifBlank { state.tenantSettings.ownerName } else state.driverName,
+                isManager = isMgr,
                 offlineDemoMode = state.isOfflineDemo,
                 activeThemeKey = state.themeKey,
                 darkMode = state.darkMode,
                 onToggleDarkMode = { vm.toggleDarkMode() },
                 onSelectTheme = { vm.setTheme(it) },
-                onSave = { url, driver, offline ->
-                    vm.updateServerSettings(url, driver, offline)
+                onSave = { url, displayName, offline ->
+                    vm.updateServerSettings(url, displayName, offline)
                     showSettings = false
                 },
                 onDismiss = { showSettings = false }

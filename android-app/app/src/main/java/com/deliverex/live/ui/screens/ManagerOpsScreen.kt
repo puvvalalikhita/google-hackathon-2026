@@ -493,7 +493,7 @@ private fun ApprovalCard(
             }
         } else {
             Spacer(Modifier.height(6.dp))
-            Text("Decided by Priya Sharma • ${apr.decidedAt.orEmpty()}", color = pal.textMuted, fontSize = 11.sp)
+            Text("Decided by ${apr.managerName.ifBlank { "Owner" }} • ${apr.decidedAt.orEmpty()}", color = pal.textMuted, fontSize = 11.sp)
         }
     }
 }

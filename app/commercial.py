@@ -200,6 +200,7 @@ def ensure_commercial_tables(force_reseed: bool = False) -> None:
 
     # Safe idempotent schema migrations for business use-case & rich shop fields
     for ddl in (
+        "ALTER TABLE tenants ADD COLUMN owner_name TEXT NOT NULL DEFAULT 'Priya Sharma'",
         "ALTER TABLE tenants ADD COLUMN business_type TEXT NOT NULL DEFAULT 'Wholesale Distribution (Cement & Building Materials)'",
         "ALTER TABLE tenants ADD COLUMN unit_label TEXT NOT NULL DEFAULT 'bags'",
         "ALTER TABLE tenants ADD COLUMN business_use_case TEXT NOT NULL DEFAULT 'Field delivery tracking, spot cash/UPI collection, damaged goods quarantine with photo proof, and manager approval for discounts above limit.'",
@@ -222,6 +223,7 @@ def ensure_commercial_tables(force_reseed: bool = False) -> None:
 _DEFAULT_TENANT_FALLBACK: Dict[str, Any] = {
     "tenant_id": DEFAULT_TENANT_ID,
     "company_name": "DeliverEx Wholesale Pvt Ltd",
+    "owner_name": "Priya Sharma",
     "gstin": "07AABCD1234F1Z5",
     "upi_vpa": "deliverex.ops@icici",
     "city": "New Delhi",
@@ -275,18 +277,33 @@ def update_tenant_settings(updates: Dict[str, Any], actor: str = "Owner", tenant
     ensure_commercial_tables()
     before = get_tenant_settings(tenant_id)
     allowed = {
-        "company_name", "gstin", "upi_vpa", "city", "plan",
+        "company_name", "owner_name", "gstin", "upi_vpa", "city", "plan",
         "discount_auto_limit_inr", "cash_auto_limit_inr",
         "tally_host_url", "voice_idle_timeout_sec", "monthly_voice_quota_min",
         "business_type", "unit_label", "business_use_case",
     }
     clean = {k: v for k, v in updates.items() if k in allowed and v is not None}
+    if "owner_name" in clean:
+        clean["owner_name"] = str(clean["owner_name"]).strip()
+        if not clean["owner_name"]:
+            clean.pop("owner_name", None)
     if not clean:
         return before
 
     conn = get_conn()
     set_clause = ", ".join(f"{k} = ?" for k in clean.keys())
     conn.execute(f"UPDATE tenants SET {set_clause} WHERE tenant_id = ?", (*clean.values(), tenant_id))
+
+    if "owner_name" in clean:
+        new_owner = clean["owner_name"]
+        conn.execute(
+            "UPDATE users SET name = ? WHERE tenant_id = ? AND user_id = 'USR-MGR-01'",
+            (new_owner, tenant_id),
+        )
+        conn.execute(
+            "UPDATE tenant_policies SET escalation_owner = ?, updated_at = ? WHERE tenant_id = ?",
+            (new_owner, _now_iso(), tenant_id),
+        )
 
     # Keep SOP-4.2 auto_limit_inr synced when discount_auto_limit_inr changes
     if "discount_auto_limit_inr" in clean:

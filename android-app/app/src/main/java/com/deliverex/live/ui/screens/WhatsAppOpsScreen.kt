@@ -207,7 +207,7 @@ fun WhatsAppOpsScreen(
                         Text(
                             text = when {
                                 isManager -> state.driverName.ifBlank { "Raju Kumar" }
-                                activeChannel == "DIRECT" -> "Priya Ma'am"
+                                activeChannel == "DIRECT" -> state.tenantSettings.ownerName.ifBlank { state.ownerActor }.ifBlank { "Owner" }
                                 else -> "AI Helper (Private)"
                             },
                             color = pal.textPrimary,
@@ -299,7 +299,7 @@ fun WhatsAppOpsScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    "Priya Ma'am",
+                                    state.tenantSettings.ownerName.ifBlank { state.ownerActor }.ifBlank { "Owner" },
                                     color = if (directSelected) pal.primary else pal.textMuted,
                                     fontSize = 13.sp,
                                     fontWeight = if (directSelected) FontWeight.Bold else FontWeight.Medium
@@ -374,7 +374,7 @@ fun WhatsAppOpsScreen(
                                 Text(
                                     text = when {
                                         isManager -> "Direct chat with ${state.driverName}"
-                                        activeChannel == "DIRECT" -> "Message or call Priya Ma'am"
+                                        activeChannel == "DIRECT" -> "Message or call ${state.tenantSettings.ownerName.ifBlank { state.ownerActor }.ifBlank { "Owner" }}"
                                         else -> "Your private AI Assistant"
                                     },
                                     color = pal.textPrimary,
@@ -386,7 +386,7 @@ fun WhatsAppOpsScreen(
                                     text = when {
                                         isManager -> "Send voice notes, Ledger PDFs, GST bills, or tap the green call button."
                                         activeChannel == "DIRECT" -> "Speak in any language, send photos, or tap the green call button."
-                                        else -> "Ask shop balances or log deliveries privately. Priya Ma'am cannot see this tab."
+                                        else -> "Ask shop balances or log deliveries privately. ${state.tenantSettings.ownerName.ifBlank { "Owner" }} cannot see this tab."
                                     },
                                     color = pal.textMuted,
                                     fontSize = 12.sp,
@@ -526,7 +526,7 @@ fun WhatsAppOpsScreen(
                             Text(
                                 text = when {
                                     isManager -> "Message ${state.driverName}..."
-                                    activeChannel == "DIRECT" -> "Message Priya Ma'am..."
+                                    activeChannel == "DIRECT" -> "Message ${state.tenantSettings.ownerName.ifBlank { state.ownerActor }.ifBlank { "Owner" }}..."
                                     else -> "Ask AI anything..."
                                 },
                                 color = pal.textMuted,
@@ -671,7 +671,7 @@ private fun ChatMessageBubble(
                     Text(
                         text = when {
                             isDriver -> msg.driverName
-                            isManager -> msg.metadata.senderLabel ?: "Priya Ma'am"
+                            isManager -> msg.metadata.senderLabel ?: "Owner"
                             else -> "Raju Bhai AI"
                         },
                         color = if (isManager) pal.primary else pal.cyan,

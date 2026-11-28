@@ -183,23 +183,26 @@ class LiveBridgeSession:
         )
 
         if self.gemini_session is not None:
+            from app.commercial import get_tenant_settings
+
+            owner_name = (get_tenant_settings().get("owner_name") or "Priya Sharma").strip()
             if decision == "APPROVED":
                 prompt = (
-                    f"[SYSTEM UPDATE FROM AREA MANAGER PRIYA SHARMA]: Priya has APPROVED the exception for "
+                    f"[SYSTEM UPDATE FROM OWNER/MANAGER {owner_name.upper()}]: {owner_name} has APPROVED the exception for "
                     f"{apr['customer_name']} (Rs {apr['discount_requested']} discount, {apr['damaged_qty']} damaged bags). "
                     f"Tally/SAP invoice is now SETTLED and official Receipt {receipt['receipt_id'] if receipt else ''} "
                     f"has been sent. Immediately inform {self.driver_first_name} in upbeat, natural {self.preferred_language}!"
                 )
             elif decision == "REJECTED":
                 prompt = (
-                    f"[SYSTEM UPDATE FROM AREA MANAGER PRIYA SHARMA]: Priya has REJECTED the Rs {apr['discount_requested']} "
+                    f"[SYSTEM UPDATE FROM OWNER/MANAGER {owner_name.upper()}]: {owner_name} has REJECTED the Rs {apr['discount_requested']} "
                     f"extra discount for {apr['customer_name']}. Inform {self.driver_first_name} politely in {self.preferred_language} that the extra discount "
                     f"was not approved and the remaining balance stays open on the customer's credit ledger."
                 )
             else:
                 prompt = (
-                    f"[SYSTEM UPDATE]: Area Manager Priya Sharma is joining/taking over the call for {apr['customer_name']}. "
-                    f"Inform {self.driver_first_name} in {self.preferred_language} that you are connecting him directly to Priya ma'am now."
+                    f"[SYSTEM UPDATE]: Owner/Manager {owner_name} is joining/taking over the call for {apr['customer_name']}. "
+                    f"Inform {self.driver_first_name} in {self.preferred_language} that you are connecting him directly to {owner_name} now."
                 )
 
             try:
@@ -237,16 +240,19 @@ class LiveBridgeSession:
             pass
 
     async def inject_tenant_update(self, tenant_doc: Dict[str, Any]) -> None:
-        """Notifies open Gemini Live sessions immediately when Priya updates her Business Use Case."""
+        """Notifies open Gemini Live sessions immediately when the Owner updates Business Profile or Owner Name."""
         if self.gemini_session is None:
             return
         try:
+            owner_name = (tenant_doc.get("owner_name") or "Priya Sharma").strip()
             await self.gemini_session.send_realtime_input(
                 text=(
-                    f"[SYSTEM BUSINESS PROFILE UPDATE]: Company '{tenant_doc.get('company_name')}', "
+                    f"[SYSTEM BUSINESS PROFILE UPDATE]: Owner/Manager Name: '{owner_name}', "
+                    f"Company '{tenant_doc.get('company_name')}', "
                     f"Business Type: '{tenant_doc.get('business_type')}', Unit: '{tenant_doc.get('unit_label', 'bags')}', "
                     f"Business Use Case & Rules: '{tenant_doc.get('business_use_case', '')}', "
                     f"Max Driver Discount: Rs {tenant_doc.get('discount_auto_limit_inr', 200)}. "
+                    f"Always refer to the owner/manager as '{owner_name}' (never 'Priya' if changed). "
                     f"Follow this updated business context going forward; do NOT speak unless the worker asks."
                 )
             )
@@ -473,6 +479,7 @@ class LiveBridgeSession:
         from app.commercial import get_tenant_settings
 
         tenant = get_tenant_settings()
+        owner_name = (tenant.get("owner_name") or "Priya Sharma").strip()
         unit_label = tenant.get("unit_label") or "bags"
         live_shops = list_all_customers()
         shop_lines = []
@@ -493,7 +500,8 @@ class LiveBridgeSession:
 
         personalized_instruction = (
             SYSTEM_INSTRUCTION
-            + f"\n\nCOMPANY & BUSINESS USE CASE (CONFIGURED BY OWNER PRIYA):\n"
+            + f"\n\nCOMPANY & BUSINESS USE CASE (CONFIGURED BY OWNER {owner_name.upper()}):\n"
+            + f"- Owner / Manager Name: {owner_name}. ALWAYS refer to the business owner/manager as '{owner_name}' (NEVER call them 'Priya' or 'Priya ma'am' unless their name actually is Priya!).\n"
             + f"- Company Name: {tenant.get('company_name', 'DeliverEx Wholesale Pvt Ltd')} | Business Type: {tenant.get('business_type', 'Wholesale Distribution')}\n"
             + f"- Standard Delivery Unit: {unit_label} | Driver Auto-Discount Cap: Rs {tenant.get('discount_auto_limit_inr', 200)}\n"
             + f"- Owner's Business Use Case & Special Instructions: {tenant.get('business_use_case', '')}\n"

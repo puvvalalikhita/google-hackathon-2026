@@ -314,6 +314,25 @@ function setOpsChatChannel(ch) {
   if (cachedErpState?.whatsapp_messages) renderWhatsAppMessages(cachedErpState.whatsapp_messages);
 }
 
+function getOwnerDisplayName() {
+  const fromInput = document.getElementById("cfgOwnerName")?.value?.trim();
+  const fromTenant = (latestTenantSettings?.owner_name || "").trim();
+  return fromTenant || fromInput || "Priya Sharma";
+}
+
+function applyOwnerNameAcrossWeb(name) {
+  const owner = (name || getOwnerDisplayName()).trim() || "Priya Sharma";
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  setText("ownerHitlTitle", `👩‍💼 ${owner} • Manager HITL`);
+  setText("ownerProfileTitle", `${owner} • Owner`);
+  const dBtn = document.getElementById("opsTabDirect");
+  if (dBtn) dBtn.textContent = `👤 ${owner} (Direct)`;
+  const inp = document.getElementById("waChatInput");
+  if (inp && opsChatChannel === "DIRECT") {
+    inp.placeholder = `Direct message to ${owner} / Worker...`;
+  }
+}
+
 function cycleSnapSecurityMode() {
   const order = ["STANDARD", "VIEW_ONCE", "DISAPPEAR_60S"];
   opsSnapMode = order[(order.indexOf(opsSnapMode) + 1) % order.length];
@@ -326,7 +345,7 @@ function cycleSnapSecurityMode() {
 async function consumeViewOnceMessage(msgId) {
   const viewer = activeWorkspaceRole === "DRIVER"
     ? (document.getElementById("workerNameInput")?.value || "Worker")
-    : "Priya Sharma";
+    : getOwnerDisplayName();
   const res = await fetch(`/api/chat/messages/${encodeURIComponent(msgId)}/consume?viewer=${encodeURIComponent(viewer)}`, {
     method: "POST",
   });
@@ -341,8 +360,9 @@ async function sendDirectChatFromWeb(text, fileObj = null, audioBlob = null) {
   const fd = new FormData();
   const isMgr = activeWorkspaceRole === "OWNER" || activeWorkspaceRole === "MANAGER";
   const workerName = (document.getElementById("workerNameInput")?.value || "Raju Kumar").trim() || "Raju Kumar";
+  const ownerName = getOwnerDisplayName();
   fd.append("sender_role", isMgr ? "MANAGER" : "DRIVER");
-  fd.append("sender_name", isMgr ? "Priya Sharma (Owner)" : workerName);
+  fd.append("sender_name", isMgr ? `${ownerName} (Owner)` : workerName);
   if (text) fd.append("text", text);
   if (opsSnapMode === "VIEW_ONCE") fd.append("view_once", "true");
   if (opsSnapMode === "DISAPPEAR_60S") fd.append("disappear_sec", "60");
@@ -365,7 +385,7 @@ async function sendDirectChatFromWeb(text, fileObj = null, audioBlob = null) {
 async function sendManagerPresetFromWeb(preset) {
   const fd = new FormData();
   fd.append("preset", preset);
-  fd.append("sender_name", "Priya Sharma (Owner)");
+  fd.append("sender_name", `${getOwnerDisplayName()} (Owner)`);
   if (opsSnapMode === "VIEW_ONCE") fd.append("view_once", "true");
   if (opsSnapMode === "DISAPPEAR_60S") fd.append("disappear_sec", "60");
   const res = await fetch("/api/chat/manager-send", {
@@ -421,8 +441,9 @@ async function initiateWebVoipCall() {
   const myRole = getWebVoipRole();
   const calleeRole = myRole === "MANAGER" ? "DRIVER" : "MANAGER";
   const workerName = (document.getElementById("workerNameInput")?.value || "Raju Kumar").trim() || "Raju Kumar";
-  const callerName = myRole === "MANAGER" ? "Priya Sharma (Owner)" : workerName;
-  const calleeName = myRole === "MANAGER" ? workerName : "Priya Ma'am (Owner)";
+  const ownerName = getOwnerDisplayName();
+  const callerName = myRole === "MANAGER" ? `${ownerName} (Owner)` : workerName;
+  const calleeName = myRole === "MANAGER" ? workerName : `${ownerName} (Owner)`;
   const res = await fetch("/api/call/initiate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -446,7 +467,7 @@ async function initiateWebVoipCall() {
 async function acceptWebVoipCall() {
   if (!webVoipCallId) return;
   const myRole = getWebVoipRole();
-  const acceptor = myRole === "MANAGER" ? "Priya Sharma" : (document.getElementById("workerNameInput")?.value || "Raju Kumar");
+  const acceptor = myRole === "MANAGER" ? getOwnerDisplayName() : (document.getElementById("workerNameInput")?.value || "Raju Kumar");
   await fetch(`/api/call/${encodeURIComponent(webVoipCallId)}/accept`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -578,15 +599,18 @@ window.addEventListener("DOMContentLoaded", () => {
   window.renderTenantSettingsForm = function (t) {
     if (_origRenderTenant) _origRenderTenant(t);
     const setV = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = String(v); };
+    setV("cfgOwnerName", t.owner_name || "Priya Sharma");
     setV("cfgBusinessType", t.business_type || "Wholesale Distribution (Cement & Building Materials)");
     setV("cfgUnitLabel", t.unit_label || "bags");
     setV("cfgBusinessUseCase", t.business_use_case || "");
+    applyOwnerNameAcrossWeb(t.owner_name);
     renderOwnerShopCards();
   };
 
   window.saveTenantSettingsForm = async function (e) {
     if (e) e.preventDefault();
     const body = {
+      owner_name: document.getElementById("cfgOwnerName")?.value.trim(),
       company_name: document.getElementById("cfgCompanyName")?.value.trim(),
       gstin: document.getElementById("cfgGstin")?.value.trim(),
       upi_vpa: document.getElementById("cfgUpiVpa")?.value.trim(),
@@ -611,7 +635,7 @@ window.addEventListener("DOMContentLoaded", () => {
     latestTenantSettings = data.tenant;
     window.renderTenantSettingsForm(data.tenant);
     if (typeof renderEditablePolicies === "function") renderEditablePolicies(data.policies || []);
-    showGlassToast?.("✅ Business Profile Synced", `${data.tenant.company_name} (${data.tenant.business_type}) synced live to AI!`, "emerald");
+    showGlassToast?.("✅ Business Profile Synced", `${data.tenant.owner_name || "Owner"} • ${data.tenant.company_name} synced live to AI!`, "emerald");
   };
 
   // Hook renderErpState so Worker Map + Priya Shop Cards always stay synced
@@ -649,7 +673,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (!filtered.length) {
       feed.innerHTML = `<div class="text-center text-xs text-slate-400 py-8">${
         opsChatChannel === "DIRECT"
-          ? "Direct chat between Worker & Priya Ma'am. Send voice notes, PDFs, or tap 📞 Call!"
+          ? `Direct chat between Worker & ${escapeHtml(getOwnerDisplayName())}. Send voice notes, PDFs, or tap 📞 Call!`
           : "Private AI Helper (only visible to Worker). Ask balances or log deliveries privately!"
       }</div>`;
       return;
@@ -684,7 +708,7 @@ window.addEventListener("DOMContentLoaded", () => {
       const senderLabel = isDriver
         ? (m.driver_name || "Worker")
         : isMgr
-        ? "👩‍💼 Priya Ma'am (Owner)"
+        ? (meta.sender_label || `👩‍💼 ${getOwnerDisplayName()} (Owner)`)
         : (meta.sender_label || "Raju Bhai AI");
       div.innerHTML = `
         <div class="flex items-center justify-between gap-2 text-[10px]">

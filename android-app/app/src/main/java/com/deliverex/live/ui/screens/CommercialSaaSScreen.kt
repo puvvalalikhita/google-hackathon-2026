@@ -105,7 +105,7 @@ fun CommercialSaaSScreen(
     state: DeliverExUiState,
     onRefreshCommercial: () -> Unit,
     onToggleDemoControls: () -> Unit,
-    onSaveTenantSettings: (String, String, String, Int, String, Int, String, String, String) -> Unit,
+    onSaveTenantSettings: (String, String, String, Int, String, Int, String, String, String, String) -> Unit,
     onAddDeliveryShop: (String?, String, String, String, String, String, Int, Int, Int, String, Double?, Double?, String) -> Unit,
     onImportCustomersCsv: (String) -> Unit,
     onExportTallyXml: () -> Unit,
@@ -126,6 +126,9 @@ fun CommercialSaaSScreen(
     var subTab by remember { mutableIntStateOf(0) } // 0 = Cash & PDFs, 1 = Shops, 2 = Collect UPI, 3 = Business
 
     // Business Profile & Use Case state
+    var ownerName by remember(tenant.ownerName, state.ownerActor) {
+        mutableStateOf(tenant.ownerName.ifBlank { state.ownerActor }.ifBlank { "Priya Sharma" })
+    }
     var companyName by remember(tenant.companyName) { mutableStateOf(tenant.companyName) }
     var gstin by remember(tenant.gstin) { mutableStateOf(tenant.gstin) }
     var upiVpa by remember(tenant.upiVpa) { mutableStateOf(tenant.upiVpa) }
@@ -868,6 +871,15 @@ fun CommercialSaaSScreen(
 
                             Spacer(Modifier.height(10.dp))
                             OutlinedTextField(
+                                value = ownerName,
+                                onValueChange = { ownerName = it },
+                                label = { Text("Owner / Manager Name (Shown Across App, Chat & AI)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedTextField(
                                 value = companyName,
                                 onValueChange = { companyName = it },
                                 label = { Text("Your Wholesale Company Name (for GST Bills)") },
@@ -947,7 +959,8 @@ fun CommercialSaaSScreen(
                                         idleTimeout.toIntOrNull() ?: 120,
                                         businessType.trim(),
                                         unitLabel.trim().ifBlank { "bags" },
-                                        businessUseCase.trim()
+                                        businessUseCase.trim(),
+                                        ownerName.trim()
                                     )
                                 },
                                 modifier = Modifier.fillMaxWidth().height(50.dp),

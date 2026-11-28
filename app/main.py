@@ -335,15 +335,15 @@ async def api_app_version():
     ntfy = get_ntfy_config()
     return {
         "app_name": "Raju Bhai",
-        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "18")),
-        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.0").strip(),
+        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "19")),
+        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.1").strip(),
         "apk_url": os.getenv(
             "ANDROID_APK_URL",
-            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.0.apk",
+            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.1.apk",
         ).strip(),
         "release_notes": os.getenv(
             "ANDROID_RELEASE_NOTES",
-            "Raju Bhai v2.5.0: Fixed two-way mobile & web Worker <-> Priya VoIP calling (full-duplex Android audio routing, Speaker/Earpiece toggle & live peer-linked status), interactive Google Maps shop navigation, 9 Indian languages live voice, Ops Chat 2.0 & new brand logo.",
+            "Raju Bhai v2.5.1: Editable Owner/Manager Name synced across Android, Web, Firestore & Gemini Live AI, plus crystal-clear two-way Worker <-> Owner VoIP calling with Speaker/Earpiece toggle.",
         ).strip(),
         "force_update": os.getenv("ANDROID_FORCE_UPDATE", "false").strip().lower() in {"true", "1", "yes"},
         "ntfy_topic": ntfy["topic"],
@@ -355,18 +355,27 @@ async def api_app_version():
 async def api_auth_login(body: OwnerLoginBody):
     if body.pin.strip() != get_owner_pin():
         raise HTTPException(status_code=401, detail="Invalid Owner/Manager PIN")
-    token = issue_token(actor=body.actor, role="OWNER")
+    tenant = get_tenant_settings()
+    saved_owner = (tenant.get("owner_name") or "Priya Sharma").strip()
+    req_actor = (body.actor or "").strip()
+    is_default_actor = req_actor.lower() in {"", "priya sharma (area manager)", "priya sharma", "owner"}
+    if req_actor and not is_default_actor and req_actor != saved_owner:
+        updated = update_tenant_settings({"owner_name": req_actor}, actor=req_actor)
+        saved_owner = updated.get("owner_name", req_actor)
+        await ACTIVE_SESSIONS.notify_tenant_update(updated)
+    effective_actor = saved_owner if is_default_actor else req_actor
+    token = issue_token(actor=effective_actor, role="OWNER")
     append_audit_log(
-        actor=body.actor,
+        actor=effective_actor,
         role="OWNER",
         action="OWNER_LOGIN",
         target_id="auth-session",
-        summary=f"{body.actor} authenticated Manager/Owner session",
+        summary=f"{effective_actor} authenticated Manager/Owner session",
     )
     return {
         "token": token,
         "role": "OWNER",
-        "actor": body.actor,
+        "actor": effective_actor,
         "expires_in": 86400,
     }
 
@@ -473,6 +482,7 @@ class RoleLoginBody(BaseModel):
 
 class TenantSettingsBody(BaseModel):
     company_name: Optional[str] = None
+    owner_name: Optional[str] = None
     gstin: Optional[str] = None
     upi_vpa: Optional[str] = None
     city: Optional[str] = None

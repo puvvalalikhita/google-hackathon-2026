@@ -779,14 +779,16 @@ fun DamagePhotoConfirmDialog(
 @Composable
 fun LoginScreen(
     initialName: String,
+    initialOwnerName: String = "Priya Sharma",
     initialLanguage: String,
     onWorkerLogin: (name: String, language: String) -> Unit,
-    onManagerLogin: (pin: String, onResult: (Boolean, String?) -> Unit) -> Unit,
+    onManagerLogin: (ownerName: String, pin: String, onResult: (Boolean, String?) -> Unit) -> Unit,
     onDemoLogin: () -> Unit
 ) {
     val pal = LocalDeliverExPalette.current
     var activePortal by remember { mutableStateOf("WORKER") } // WORKER | MANAGER | DEMO
     var workerName by remember { mutableStateOf(initialName.ifBlank { "Raju Kumar" }) }
+    var ownerNameInput by remember(initialOwnerName) { mutableStateOf(initialOwnerName.ifBlank { "Priya Sharma" }) }
     var selectedLang by remember { mutableStateOf(initialLanguage) }
     var managerPin by remember { mutableStateOf("") }
     var managerLoading by remember { mutableStateOf(false) }
@@ -820,7 +822,7 @@ fun LoginScreen(
         ) {
             listOf(
                 Triple("WORKER", "🚚 Worker", pal.success),
-                Triple("MANAGER", "👩‍💼 Priya", pal.primary),
+                Triple("MANAGER", "👩‍💼 Owner", pal.primary),
                 Triple("DEMO", "🏆 Demo", pal.cyan)
             ).forEach { (id, label, accent) ->
                 val sel = activePortal == id
@@ -917,7 +919,7 @@ fun LoginScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text("🔒", fontSize = 16.sp)
-                        Text("Priya Sharma • Owner Login", color = pal.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("${ownerNameInput.ifBlank { "Owner" }} • Owner Login", color = pal.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -925,7 +927,16 @@ fun LoginScreen(
                         color = pal.textSecondary,
                         fontSize = 13.sp
                     )
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = ownerNameInput,
+                        onValueChange = { ownerNameInput = it },
+                        label = { Text("Owner / Manager Name") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = managerPin,
                         onValueChange = { next ->
@@ -970,7 +981,7 @@ fun LoginScreen(
                             }
                             managerLoading = true
                             managerError = null
-                            onManagerLogin(managerPin) { ok, err ->
+                            onManagerLogin(ownerNameInput, managerPin) { ok, err ->
                                 managerLoading = false
                                 if (!ok) {
                                     failedAttempts += 1
@@ -1156,6 +1167,7 @@ fun OnboardingScreen(
 fun ServerAndPrivacyDialog(
     currentUrl: String,
     currentDriverName: String,
+    isManager: Boolean = false,
     offlineDemoMode: Boolean,
     activeThemeKey: String,
     darkMode: Boolean,
@@ -1238,7 +1250,7 @@ fun ServerAndPrivacyDialog(
                 OutlinedTextField(
                     value = driverInput,
                     onValueChange = { driverInput = it },
-                    label = { Text("Your Name") },
+                    label = { Text(if (isManager) "Owner / Manager Name" else "Worker Name") },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1307,6 +1319,7 @@ fun ServerAndPrivacyDialog(
 
 @Composable
 fun OwnerPinDialog(
+    ownerName: String = "Owner",
     onUnlock: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1326,7 +1339,7 @@ fun OwnerPinDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Owner Auth (Priya Sharma)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text("Owner Auth (${ownerName.ifBlank { "Owner" }})", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                 }
                 Text(
                     "Authenticate to authorize 1-Tap Approvals, export TallyPrime XML vouchers, and view Audit Vault hashes.",

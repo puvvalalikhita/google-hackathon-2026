@@ -35,6 +35,12 @@ class ServerPreferences(context: Context) {
             prefs.edit().putString(KEY_DRIVER_NAME, value.trim().ifBlank { "Raju Kumar" }).apply()
         }
 
+    var ownerName: String
+        get() = prefs.getString(KEY_OWNER_NAME, "Priya Sharma") ?: "Priya Sharma"
+        set(value) {
+            prefs.edit().putString(KEY_OWNER_NAME, value.trim().ifBlank { "Priya Sharma" }).apply()
+        }
+
     var activeStore: String
         get() = prefs.getString(KEY_ACTIVE_STORE, "Krishna Hardware") ?: "Krishna Hardware"
         set(value) {
@@ -76,6 +82,7 @@ class ServerPreferences(context: Context) {
         private const val KEY_THEME = "theme_key"
         private const val KEY_DARK_MODE = "dark_mode"
         private const val KEY_DRIVER_NAME = "driver_name"
+        private const val KEY_OWNER_NAME = "owner_name"
         private const val KEY_ACTIVE_STORE = "active_store"
         private const val KEY_OFFLINE_DEMO = "offline_demo_mode"
         private const val KEY_OWNER_TOKEN = "owner_token"

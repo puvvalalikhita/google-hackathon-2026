@@ -738,7 +738,7 @@
             <div class="glass-4d glass-amber rounded-2xl p-4">
               <div class="flex items-center justify-between gap-2 mb-2.5">
                 <div>
-                  <h3 class="text-xs font-extrabold uppercase tracking-wider text-amber-300">👩‍💼 Priya Sharma &bull; Manager HITL</h3>
+                  <h3 id="ownerHitlTitle" class="text-xs font-extrabold uppercase tracking-wider text-amber-300">👩‍💼 Owner &bull; Manager HITL</h3>
                   <p class="text-[11px] text-slate-300">1-Tap Approval &amp; Live Call Takeover</p>
                 </div>
                 <div class="flex items-center gap-1.5">
@@ -987,7 +987,7 @@
                 <span class="text-xs font-black uppercase tracking-wider text-amber-300">👩‍💼 Manager HITL</span>
                 <span id="roleCardManagerBadge" class="mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">ALL CLEAR</span>
               </div>
-              <div class="text-sm font-bold text-white mt-1.5">Priya Sharma • Area Mgr</div>
+              <div id="ownerProfileTitle" class="text-sm font-bold text-white mt-1.5">Priya Sharma • Owner</div>
               <div class="text-[11px] text-slate-300">Discounts &gt;₹200 &amp; Damage</div>
 
               <div class="grid grid-cols-2 gap-2 mt-3">
@@ -1383,6 +1383,10 @@
             <button type="button" onclick="applyBusinessPreset('textiles')" class="px-2.5 py-1 rounded-full bg-white/10 hover:bg-rose-500/20 border border-white/15 text-[10px] font-bold text-slate-200">🧵 Textiles</button>
           </div>
           <form onsubmit="saveTenantSettingsForm(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div class="sm:col-span-2">
+              <label class="text-[10px] text-slate-400 uppercase font-bold">Owner / Manager Name (Shown Across App, Chat, Calls &amp; AI)</label>
+              <input id="cfgOwnerName" type="text" placeholder="e.g., Priya Sharma, Ramesh Verma..." class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-amber-200 font-bold" />
+            </div>
             <div class="sm:col-span-2">
               <label class="text-[10px] text-slate-400 uppercase font-bold">Your Wholesale Company Name (for GST Bills)</label>
               <input id="cfgCompanyName" type="text" class="w-full mt-1 glass-well rounded-xl px-3 py-2 text-xs text-white" />

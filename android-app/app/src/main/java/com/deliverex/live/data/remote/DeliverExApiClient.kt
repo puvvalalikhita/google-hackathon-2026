@@ -446,10 +446,12 @@ class DeliverExApiClient(
         idleTimeoutSec: Int,
         businessType: String = "",
         unitLabel: String = "bags",
-        businessUseCase: String = ""
+        businessUseCase: String = "",
+        ownerName: String = ""
     ): TenantSettingsEnvelope = withContext(Dispatchers.IO) {
         val payload = buildJsonObject {
             put("company_name", companyName)
+            if (ownerName.isNotBlank()) put("owner_name", ownerName.trim())
             put("gstin", gstin)
             put("upi_vpa", upiVpa)
             put("discount_auto_limit_inr", discountLimitInr)

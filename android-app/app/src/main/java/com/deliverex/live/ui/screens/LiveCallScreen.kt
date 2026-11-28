@@ -478,7 +478,7 @@ fun LiveCallScreen(
                         color = pal.cyan
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text("⏳ Uploading torn bag photo to Priya...", color = pal.cyan, fontSize = 11.sp)
+                    Text("⏳ Uploading torn bag photo to ${state.tenantSettings.ownerName.ifBlank { "Owner" }}...", color = pal.cyan, fontSize = 11.sp)
                 }
 
                 state.lastUploadedProofUrl?.let { uploadedUrl ->
@@ -501,7 +501,7 @@ fun LiveCallScreen(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("✅ Photo Uploaded", color = pal.success, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                                Text("Sent to Priya for ${state.activeStore}. Tap thumbnail to preview.", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                                Text("Sent to ${state.tenantSettings.ownerName.ifBlank { "Owner" }} for ${state.activeStore}. Tap thumbnail to preview.", color = pal.textSecondary, fontSize = 11.sp)
                             }
                         }
                     }

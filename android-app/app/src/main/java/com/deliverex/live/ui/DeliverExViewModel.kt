@@ -136,6 +136,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             themeKey = prefs.themeKey,
             darkMode = prefs.darkMode,
             driverName = prefs.driverName,
+            ownerActor = prefs.ownerName,
             activeStore = prefs.activeStore,
             userRole = prefs.userRole,
             preferredLanguage = prefs.preferredLanguage,
@@ -224,10 +225,11 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             stopLiveCall()
             stopVoiceMessagePlayback()
             val isMgr = _uiState.value.userRole == "MANAGER"
+            val resolvedOwner = _uiState.value.tenantSettings.ownerName.ifBlank { _uiState.value.ownerActor }.ifBlank { "Owner" }
             val callerRole = if (isMgr) "MANAGER" else "DRIVER"
-            val callerName = if (isMgr) _uiState.value.ownerActor.ifBlank { "Priya Sharma" } else _uiState.value.driverName.ifBlank { "Raju Kumar" }
+            val callerName = if (isMgr) resolvedOwner else _uiState.value.driverName.ifBlank { "Raju Kumar" }
             val calleeRole = if (isMgr) "DRIVER" else "MANAGER"
-            val calleeName = if (isMgr) _uiState.value.driverName.ifBlank { "Raju Kumar" } else "Priya Ma'am"
+            val calleeName = if (isMgr) _uiState.value.driverName.ifBlank { "Raju Kumar" } else resolvedOwner
 
             runCatching {
                 apiClient.initiateP2pCall(callerRole, callerName, calleeRole, calleeName)
@@ -254,7 +256,8 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             stopLiveCall()
             stopVoiceMessagePlayback()
             val myRole = myP2pRole()
-            val acceptor = if (myRole == "MANAGER") _uiState.value.ownerActor.ifBlank { "Priya Sharma" } else _uiState.value.driverName.ifBlank { "Raju Kumar" }
+            val resolvedOwner = _uiState.value.tenantSettings.ownerName.ifBlank { _uiState.value.ownerActor }.ifBlank { "Owner" }
+            val acceptor = if (myRole == "MANAGER") resolvedOwner else _uiState.value.driverName.ifBlank { "Raju Kumar" }
             runCatching { apiClient.acceptP2pCall(call.callId, acceptor) }
                 .onSuccess { accepted ->
                     _uiState.update { it.copy(activeP2pCall = accepted, p2pCallSeconds = 0, p2pCallMuted = false) }
@@ -508,6 +511,13 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                 val env = results[1] as com.deliverex.live.data.model.StateEnvelope
                 val goLive = results[2] as GoLiveCheckResponse?
                 val authSession = results[3] as com.deliverex.live.data.model.AuthSessionResponse?
+                val remoteOwner = env.tenant?.ownerName?.trim().orEmpty()
+                if (remoteOwner.isNotBlank()) {
+                    prefs.ownerName = remoteOwner
+                }
+                val effectiveOwner = remoteOwner
+                    .ifBlank { authSession?.actor?.takeIf { it.isNotBlank() && it != "Guest" && it != "Local Dev" }.orEmpty() }
+                    .ifBlank { prefs.ownerName }
                 _uiState.update {
                     it.copy(
                         backendConnected = true,
@@ -521,7 +531,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                         latestReceipt = env.state.receipts.firstOrNull(),
                         ownerAuthenticated = authSession?.tokenValid == true,
                         ownerAuthEnforced = authSession?.authEnforced ?: health.managerAuthEnforced,
-                        ownerActor = authSession?.actor ?: "Priya Sharma",
+                        ownerActor = effectiveOwner,
                         isRefreshing = false
                     )
                 }
@@ -546,16 +556,60 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun updateServerSettings(newUrl: String, newDriverName: String, forceOffline: Boolean) {
+    fun updateServerSettings(newUrl: String, newDisplayName: String, forceOffline: Boolean) {
         prefs.baseUrl = newUrl
-        prefs.driverName = newDriverName
         prefs.offlineDemoMode = forceOffline
-        _uiState.update {
-            it.copy(
-                baseUrl = prefs.baseUrl,
-                driverName = prefs.driverName,
-                isOfflineDemo = forceOffline
-            )
+        val isManager = _uiState.value.userRole == "MANAGER"
+        val cleanName = newDisplayName.trim()
+        if (isManager && cleanName.isNotBlank()) {
+            prefs.ownerName = cleanName
+            _uiState.update {
+                it.copy(
+                    baseUrl = prefs.baseUrl,
+                    ownerActor = cleanName,
+                    tenantSettings = it.tenantSettings.copy(ownerName = cleanName),
+                    isOfflineDemo = forceOffline,
+                    toastMessage = "✅ Owner name updated to $cleanName"
+                )
+            }
+            if (!forceOffline) {
+                val t = _uiState.value.tenantSettings
+                viewModelScope.launch {
+                    runCatching {
+                        apiClient.updateTenantSettings(
+                            companyName = t.companyName,
+                            gstin = t.gstin,
+                            upiVpa = t.upiVpa,
+                            discountLimitInr = t.discountAutoLimitInr,
+                            tallyHostUrl = t.tallyHostUrl,
+                            idleTimeoutSec = t.voiceIdleTimeoutSec,
+                            businessType = t.businessType,
+                            unitLabel = t.unitLabel,
+                            businessUseCase = t.businessUseCase,
+                            ownerName = cleanName
+                        )
+                    }.onSuccess { env ->
+                        _uiState.update {
+                            it.copy(
+                                tenantSettings = env.tenant,
+                                ownerActor = env.tenant.ownerName.ifBlank { cleanName },
+                                toastMessage = "✅ Owner name '$cleanName' synced to server & AI!"
+                            )
+                        }
+                    }
+                    refreshFromServer()
+                }
+                return
+            }
+        } else {
+            prefs.driverName = newDisplayName
+            _uiState.update {
+                it.copy(
+                    baseUrl = prefs.baseUrl,
+                    driverName = prefs.driverName,
+                    isOfflineDemo = forceOffline
+                )
+            }
         }
         refreshFromServer()
     }
@@ -789,15 +843,16 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             is LiveWsEvent.ManagerDecision -> {
+                val ownerLbl = _uiState.value.tenantSettings.ownerName.ifBlank { _uiState.value.ownerActor }.ifBlank { "Owner" }
                 _uiState.update {
                     it.copy(
                         latestReceipt = event.receipt ?: it.latestReceipt,
-                        toastMessage = "Manager Priya ${event.decision} ${event.approval.customerName}"
+                        toastMessage = "$ownerLbl ${event.decision} ${event.approval.customerName}"
                     )
                 }
                 appendTranscript(
                     "system",
-                    "👩‍💼 Manager Priya ${event.decision} ${event.approval.customerName} (${event.approval.policyRef})",
+                    "👩‍💼 $ownerLbl ${event.decision} ${event.approval.customerName} (${event.approval.policyRef})",
                     true
                 )
             }
@@ -968,18 +1023,19 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                 val proofUrl = state.approvals.firstOrNull {
                     it.customerName.equals(store, ignoreCase = true) && !it.proofImage.isNullOrBlank()
                 }?.proofImage ?: state.approvals.firstOrNull { !it.proofImage.isNullOrBlank() }?.proofImage ?: dataUrl
+                val ownerLbl = _uiState.value.tenantSettings.ownerName.ifBlank { _uiState.value.ownerActor }.ifBlank { "Owner" }
                 _uiState.update {
                     it.copy(
                         erpState = state,
                         photoUploading = false,
                         lastUploadedProofUrl = proofUrl,
-                        toastMessage = "✅ Photo uploaded & sent to Priya for approval!"
+                        toastMessage = "✅ Photo uploaded & sent to $ownerLbl for approval!"
                     )
                 }
                 com.deliverex.live.update.AppNotificationManager.notifyOpsAlert(
                     context = getApplication(),
                     title = "📷 Photo Uploaded — $store",
-                    message = "Damaged bag photo ($damagedBags bags) sent to Priya for 1-tap approval."
+                    message = "Damaged bag photo ($damagedBags bags) sent to $ownerLbl for 1-tap approval."
                 )
                 appendTranscript("system", "📷 Photo uploaded for $store ($damagedBags torn bags).", true)
             }.onFailure { err ->
@@ -987,13 +1043,14 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             }
         } else {
             val state = offlineEngine.attachVisualProof(dataUrl, caption, store, damagedBags, _uiState.value.driverName)
+            val ownerLbl = _uiState.value.tenantSettings.ownerName.ifBlank { _uiState.value.ownerActor }.ifBlank { "Owner" }
             _uiState.update {
                 it.copy(
                     erpState = state,
                     photoUploading = false,
                     lastUploadedProofUrl = dataUrl,
                     highlightedPolicyIds = it.highlightedPolicyIds + "SOP-5.1",
-                    toastMessage = "✅ Photo uploaded & attached to Priya's approval!"
+                    toastMessage = "✅ Photo uploaded & attached to $ownerLbl's approval!"
                 )
             }
             appendTranscript("system", "📷 Photo attached for $store ($damagedBags torn bags).", true)
@@ -1004,6 +1061,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun decideApproval(approvalId: String, decision: String) {
         if (!inFlightApprovals.add(approvalId)) return
+        val ownerLbl = _uiState.value.tenantSettings.ownerName.ifBlank { _uiState.value.ownerActor }.ifBlank { "Owner" }
         viewModelScope.launch {
             try {
                 if (_uiState.value.backendConnected && !prefs.offlineDemoMode) {
@@ -1013,16 +1071,16 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                                 it.copy(
                                     erpState = res.state,
                                     latestReceipt = res.receipt ?: it.latestReceipt,
-                                    toastMessage = "Priya $decision ${res.approval.customerName}"
+                                    toastMessage = "$ownerLbl $decision ${res.approval.customerName}"
                                 )
                             }
                             com.deliverex.live.update.AppNotificationManager.notifyOpsAlert(
                                 context = getApplication(),
                                 title = if (decision == "APPROVED") "✅ Approved — ${res.approval.customerName}" else "📋 Approval $decision",
-                                message = if (res.receipt != null) "Official receipt is ready to share!" else "Priya updated approval for ${res.approval.customerName}."
+                                message = if (res.receipt != null) "Official receipt is ready to share!" else "$ownerLbl updated approval for ${res.approval.customerName}."
                             )
                             if (decision == "APPROVED") {
-                                audioEngine.speakTts("Badhiya khabar Raju bhai! Priya ma'am ne ${res.approval.customerName} ka approval de diya hai aur receipt bhej di gayi hai.")
+                                audioEngine.speakTts("$ownerLbl ne ${res.approval.customerName} ka approval de diya hai aur receipt bhej di gayi hai.")
                             }
                         }
                         .onFailure { err ->
@@ -1042,11 +1100,11 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(
                             erpState = res.state,
                             latestReceipt = res.receipt ?: it.latestReceipt,
-                            toastMessage = "Priya $decision ${res.approval.customerName}"
+                            toastMessage = "$ownerLbl $decision ${res.approval.customerName}"
                         )
                     }
                     if (decision == "APPROVED") {
-                        audioEngine.speakTts("Badhiya khabar Raju bhai! Priya ma'am ne approval de diya hai aur receipt bhej di gayi hai.")
+                        audioEngine.speakTts("$ownerLbl ne approval de diya hai aur receipt bhej di gayi hai.")
                     }
                 }
             } finally {
@@ -1136,7 +1194,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                                     waSending = false,
                                     toastMessage = when {
                                         isManager -> "🎙️ Voice note sent to worker!"
-                                        isDirectChannel -> "🎙️ Voice note sent directly to Priya Ma'am!"
+                                        isDirectChannel -> "🎙️ Voice note sent directly to ${_uiState.value.tenantSettings.ownerName.ifBlank { "Owner" }}!"
                                         else -> "🎙️ AI transcribed & tallied your update!"
                                     }
                                 )
@@ -1617,18 +1675,21 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         completeOnboarding("DRIVER", name, language)
     }
 
-    fun loginAsManager(pin: String, onResult: (Boolean, String?) -> Unit) {
+    fun loginAsManager(ownerName: String, pin: String, onResult: (Boolean, String?) -> Unit) {
+        val cleanOwner = ownerName.trim().ifBlank { prefs.ownerName.ifBlank { "Priya Sharma" } }
         viewModelScope.launch {
             if (!_uiState.value.backendConnected || prefs.offlineDemoMode) {
                 if (pin.trim() == "4242") {
                     prefs.userRole = "MANAGER"
+                    prefs.ownerName = cleanOwner
                     prefs.onboardingCompleted = true
                     _uiState.update {
                         it.copy(
                             userRole = "MANAGER",
                             onboardingCompleted = true,
                             ownerAuthenticated = true,
-                            ownerActor = "Priya Sharma",
+                            ownerActor = cleanOwner,
+                            tenantSettings = it.tenantSettings.copy(ownerName = cleanOwner),
                             showDemoControls = false
                         )
                     }
@@ -1638,19 +1699,22 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 return@launch
             }
-            runCatching { apiClient.loginOwner(pin.trim()) }
+            runCatching { apiClient.loginOwner(pin.trim(), actor = cleanOwner) }
                 .onSuccess { resp ->
+                    val effectiveOwner = resp.actor.ifBlank { cleanOwner }
                     prefs.ownerToken = resp.token
                     prefs.userRole = "MANAGER"
+                    prefs.ownerName = effectiveOwner
                     prefs.onboardingCompleted = true
                     _uiState.update {
                         it.copy(
                             userRole = "MANAGER",
                             onboardingCompleted = true,
                             ownerAuthenticated = true,
-                            ownerActor = resp.actor,
+                            ownerActor = effectiveOwner,
+                            tenantSettings = it.tenantSettings.copy(ownerName = effectiveOwner),
                             showDemoControls = false,
-                            toastMessage = "🔓 Welcome, ${resp.actor}!"
+                            toastMessage = "🔓 Welcome, $effectiveOwner!"
                         )
                     }
                     refreshFromServer()
@@ -1826,8 +1890,10 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         idleTimeoutSec: Int,
         businessType: String = "",
         unitLabel: String = "bags",
-        businessUseCase: String = ""
+        businessUseCase: String = "",
+        ownerName: String = ""
     ) {
+        val cleanOwner = ownerName.trim().ifBlank { prefs.ownerName }
         viewModelScope.launch {
             runCatching {
                 apiClient.updateTenantSettings(
@@ -1839,16 +1905,21 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                     idleTimeoutSec = idleTimeoutSec,
                     businessType = businessType,
                     unitLabel = unitLabel,
-                    businessUseCase = businessUseCase
+                    businessUseCase = businessUseCase,
+                    ownerName = cleanOwner
                 )
             }.onSuccess { env ->
+                val savedOwner = env.tenant.ownerName.ifBlank { cleanOwner }
+                prefs.ownerName = savedOwner
                 _uiState.update {
                     it.copy(
                         tenantSettings = env.tenant,
+                        ownerActor = savedOwner,
                         policies = env.policies.ifEmpty { it.policies },
-                        toastMessage = "✅ Saved ${env.tenant.companyName} & synced business use case to AI!"
+                        toastMessage = "✅ Saved $savedOwner • ${env.tenant.companyName} & synced to AI!"
                     )
                 }
+                refreshCommercialHub()
             }.onFailure { err ->
                 if (err is OwnerAuthRequiredException) {
                     promptOwnerLogin()
