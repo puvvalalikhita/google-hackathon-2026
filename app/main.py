@@ -335,15 +335,15 @@ async def api_app_version():
     ntfy = get_ntfy_config()
     return {
         "app_name": "Raju Bhai",
-        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "12")),
-        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.1.0").strip(),
+        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "18")),
+        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.0").strip(),
         "apk_url": os.getenv(
             "ANDROID_APK_URL",
-            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.1.0.apk",
+            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.0.apk",
         ).strip(),
         "release_notes": os.getenv(
             "ANDROID_RELEASE_NOTES",
-            "World-Class Material 3 Expressive UI: Daylight Light Mode default for outdoor sunlight clarity + 1-Tap Dark Mode toggle + 6 curated themes (Daylight Pro, WhatsApp Green, PhonePe Royal, Ocean Blue, Royal Gold, Saffron), tabular ₹ numbers & tactile haptic polish.",
+            "Raju Bhai v2.5.0: Fixed two-way mobile & web Worker <-> Priya VoIP calling (full-duplex Android audio routing, Speaker/Earpiece toggle & live peer-linked status), interactive Google Maps shop navigation, 9 Indian languages live voice, Ops Chat 2.0 & new brand logo.",
         ).strip(),
         "force_update": os.getenv("ANDROID_FORCE_UPDATE", "false").strip().lower() in {"true", "1", "yes"},
         "ntfy_topic": ntfy["topic"],

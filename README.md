@@ -1,5 +1,9 @@
 # Raju Bhai — Real-Time Gemini Voice & Open-Source Ops Field Assistant
 
+[![Latest Android Release](https://img.shields.io/badge/Android_App-v2.5.0_(Latest)-16a34a?style=for-the-badge&logo=android&logoColor=white)](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.0.apk)
+[![Live Web App](https://img.shields.io/badge/Web_App-Cloud_Run_Live-4285F4?style=for-the-badge&logo=googlecloud&logoColor=white)](https://deliverex-live-353183969363.asia-south1.run.app)
+[![Version Code](https://img.shields.io/badge/versionCode-18-6d28d9?style=for-the-badge)](https://deliverex-live-353183969363.asia-south1.run.app/api/app/version)
+
 > **📱 Download the Latest Android App (Raju Bhai v2.5.0 — Signed APK, Ready for Any Android Phone):**
 > **[⬇️ Download Raju-Bhai-v2.5.0.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.0.apk)**
 > *Open the link on your Android phone → tap **Download** → tap the `.apk` file → **Install** (allow "Install unknown apps" once). Future updates arrive automatically inside the app as push notifications.*
