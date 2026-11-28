@@ -1642,23 +1642,35 @@ function setVoiceLoopStage(stage, captionText) {
 }
 
 // --- OWNER AUTH, AUDIT VAULT & TALLYPRIME EXPORT ---
+function getActiveOwnerLabel() {
+  if (typeof getOwnerDisplayName === "function") return getOwnerDisplayName();
+  return (ownerSessionState?.actor && ownerSessionState.actor !== "Guest" && ownerSessionState.actor !== "Local Dev")
+    ? ownerSessionState.actor
+    : "Owner";
+}
+
 function updateOwnerAuthUi() {
   const btn = document.getElementById("ownerAuthBtn");
   if (!btn) return;
+  const ownerShort = getActiveOwnerLabel().split(" ")[0] || "Owner";
   if (ownerSessionState.token_valid) {
-    btn.textContent = "🔓 Priya Verified";
+    btn.textContent = `🔓 ${ownerShort} Verified`;
     btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/45";
   } else if (!ownerSessionState.auth_enforced) {
     btn.textContent = "🔓 Dev Mode";
     btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/45";
   } else {
-    btn.textContent = "🔒 Unlock Priya";
+    btn.textContent = `🔒 Unlock ${ownerShort}`;
     btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/25 text-amber-200 border border-amber-400/55 animate-pulse";
   }
 }
 
 function openOwnerPinModal(callback = null) {
   pendingAuthCallback = callback;
+  const nameEl = document.getElementById("ownerAuthNameInput");
+  if (nameEl && !nameEl.value.trim()) {
+    nameEl.value = getActiveOwnerLabel();
+  }
   document.getElementById("ownerPinModal")?.classList.remove("hidden");
   setTimeout(() => document.getElementById("ownerPinInput")?.focus(), 40);
 }
@@ -1676,12 +1688,13 @@ async function quickDemoOwnerUnlock() {
 
 async function submitOwnerPin() {
   const pin = (document.getElementById("ownerPinInput")?.value || "").trim();
+  const actorInput = (document.getElementById("ownerAuthNameInput")?.value || "").trim() || getActiveOwnerLabel();
   if (!pin) return;
   try {
     const res = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pin, actor: "Priya Sharma (Area Manager)" }),
+      body: JSON.stringify({ pin, actor: actorInput }),
     });
     if (!res.ok) {
       showGlassToast("❌ Invalid PIN", "Enter the configured Owner PIN (demo: 4242).", "rose");
@@ -1690,9 +1703,14 @@ async function submitOwnerPin() {
     const data = await res.json();
     ownerToken = data.token || "";
     try { localStorage.setItem("deliverex_owner_token", ownerToken); } catch {}
-    ownerSessionState = { authenticated: true, token_valid: true, auth_enforced: true, actor: data.actor };
+    const verifiedActor = data.actor || actorInput;
+    ownerSessionState = { authenticated: true, token_valid: true, auth_enforced: true, actor: verifiedActor };
+    if (typeof latestTenantSettings === "object" && latestTenantSettings) {
+      latestTenantSettings.owner_name = verifiedActor;
+    }
+    if (typeof applyOwnerNameAcrossWeb === "function") applyOwnerNameAcrossWeb(verifiedActor);
     updateOwnerAuthUi();
-    showGlassToast("🔓 Owner Authenticated", "Priya Sharma verified — approvals & Tally exports unlocked.", "emerald");
+    showGlassToast("🔓 Owner Authenticated", `${verifiedActor} verified — approvals & Tally exports unlocked.`, "emerald");
     const cb = pendingAuthCallback;
     closeOwnerPinModal();
     if (cb) await cb();

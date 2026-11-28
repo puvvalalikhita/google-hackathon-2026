@@ -1338,14 +1338,15 @@
             <textarea id="shopFormNotes" rows="2" placeholder="e.g. UltraTech 50kg & Birla Putty • Morning delivery before 11 AM" class="w-full mt-1 glass-well rounded-xl p-2.5 text-xs text-white"></textarea>
           </div>
           <div class="sm:col-span-2 space-y-2">
-            <label class="text-[10px] text-slate-400 uppercase font-bold">Google Maps Link or GPS Pin</label>
-            <div class="flex gap-2">
-              <input id="shopFormMapsUrl" type="text" placeholder="Paste Google Maps link or click 'Use Current GPS'" class="flex-1 glass-well rounded-xl px-3 py-2 text-xs text-cyan-200" />
+            <label class="text-[10px] text-slate-400 uppercase font-bold">Exact Shop Location (Paste Maps Link, Find Address, GPS, or Click/Drag Pin on Map)</label>
+            <div class="flex flex-wrap gap-2">
+              <input id="shopFormMapsUrl" type="text" placeholder="Paste Google Maps / maps.app.goo.gl link or lat,lng" class="flex-1 min-w-[180px] glass-well rounded-xl px-3 py-2 text-xs text-cyan-200" />
+              <button type="button" onclick="findShopLocationOnMap()" class="btn-tactile px-3 py-2 rounded-xl bg-cyan-500/20 text-cyan-200 border border-cyan-400/40 font-bold text-xs whitespace-nowrap">🔍 Find on Map</button>
               <button type="button" onclick="useCurrentGpsForShop()" class="btn-tactile px-3 py-2 rounded-xl bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 font-bold text-xs whitespace-nowrap">📍 Use GPS</button>
             </div>
             <div id="shopFormGpsBadge" class="hidden inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35"></div>
-            <div id="ownerShopMapPreviewWrap" class="hidden rounded-xl overflow-hidden border border-white/15 h-[160px]">
-              <iframe id="ownerShopMapFrame" title="Shop Location Preview" class="w-full h-full border-0 block"></iframe>
+            <div id="ownerShopMapPreviewWrap" class="rounded-xl overflow-hidden border border-white/15 h-[225px]">
+              <iframe id="ownerShopMapFrame" title="Interactive Shop Location Picker" class="w-full h-full border-0 block"></iframe>
             </div>
           </div>
           <div class="sm:col-span-2">
@@ -1470,10 +1471,11 @@
   <div id="ownerPinModal" onclick="closeOwnerPinModal()" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
     <div onclick="event.stopPropagation()" class="glass-4d rounded-3xl p-5 max-w-sm w-full space-y-3">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-black uppercase tracking-wider text-amber-300">🔐 Owner / Manager Auth (Priya)</span>
+        <span id="ownerAuthModalTitle" class="text-xs font-black uppercase tracking-wider text-amber-300">🔐 Owner / Manager Auth</span>
         <button type="button" onclick="closeOwnerPinModal()" class="px-2 py-1 rounded-lg text-xs bg-white/10 text-white">✕</button>
       </div>
       <p class="text-xs text-slate-300">Sign in to authorize 1-Tap Approvals, TallyPrime XML exports, and Audit Vault verification.</p>
+      <input id="ownerAuthNameInput" type="text" placeholder="Owner / Manager Name" class="w-full glass-well rounded-xl px-3 py-2 text-xs text-amber-200 font-bold placeholder-slate-400 focus:outline-none focus:border-amber-400" />
       <input id="ownerPinInput" type="password" inputmode="numeric" placeholder="Enter Owner PIN (demo: 4242)" class="w-full glass-well rounded-xl px-3 py-2 text-sm text-white placeholder-slate-400 focus:outline-none focus:border-amber-400" />
       <div class="flex gap-2">
         <button type="button" onclick="submitOwnerPin()" class="btn-tactile flex-1 py-2 rounded-xl bg-gradient-to-b from-amber-300 to-amber-500 text-slate-950 font-extrabold text-xs">Unlock Manager</button>
@@ -1487,18 +1489,20 @@
     <div class="glass-4d rounded-3xl p-6 max-w-xs w-full text-center space-y-4">
       <img src="/static/raju-bhai-logo.png" alt="Raju Bhai" class="w-16 h-16 rounded-2xl mx-auto shadow-lg border border-white/25" />
       <div>
-        <div id="voipPeerTitle" class="text-lg font-extrabold text-white">Priya Ma'am</div>
+        <div id="voipPeerTitle" class="text-lg font-extrabold text-white">Owner</div>
         <div id="voipStatusText" class="text-xs text-emerald-300 mt-1">📞 Ringing inside Raju Bhai...</div>
+        <div id="voipLinkBadge" class="hidden mt-2 inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/35">🔊 Two-way voice linked • Low-Latency</div>
       </div>
-      <div class="flex items-center justify-center gap-3 pt-2">
+      <div class="flex items-center justify-center gap-2.5 pt-2">
         <button id="voipAcceptBtn" type="button" onclick="acceptWebVoipCall()" class="hidden btn-tactile flex-1 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold text-xs">📞 Accept</button>
+        <button id="voipMuteBtn" type="button" onclick="toggleWebVoipMute()" class="hidden btn-tactile flex-1 py-2.5 rounded-2xl bg-white/10 border border-white/20 text-white font-bold text-xs">🎙️ Mute</button>
         <button type="button" onclick="endWebVoipCall()" class="btn-tactile flex-1 py-2.5 rounded-2xl bg-rose-500 text-white font-extrabold text-xs">🔴 End Call</button>
       </div>
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261128_10"></script>
-  <script src="/static/commercial.js?v=20261128_10"></script>
-  <script src="/static/web-parity.js?v=20261128_10"></script>
+  <script src="/static/app.js?v=20261129_11"></script>
+  <script src="/static/commercial.js?v=20261129_11"></script>
+  <script src="/static/web-parity.js?v=20261129_11"></script>
 </body>
 </html>

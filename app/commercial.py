@@ -578,6 +578,79 @@ def get_discount_auto_limit(tenant_id: str = DEFAULT_TENANT_ID) -> int:
         return 200
 
 
+def resolve_coords_from_text_or_url(raw_input: str) -> Optional[Dict[str, Any]]:
+    """
+    Extracts exact (lat, lng) from:
+      1) Raw "lat, lng" coordinates
+      2) Full Google Maps URLs (prioritizing !3dLAT!4dLNG exact place pin over @LAT,LNG viewport!)
+      3) Shortened Google Maps URLs (maps.app.goo.gl / goo.gl/maps) by following HTTP redirect
+      4) Free-text address / shop name via OpenStreetMap Nominatim (India-biased)
+    """
+    import urllib.parse as _up
+    import urllib.request as _ur
+
+    s = (raw_input or "").strip()
+    if not s:
+        return None
+
+    def _parse_coords(text: str) -> Optional[tuple[float, float]]:
+        m = (
+            re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", text)
+            or re.search(r"[?&](?:q|ll|destination|query)=(-?\d+\.\d+),(-?\d+\.\d+)", text)
+            or re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", text)
+            or re.search(r"^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$", text)
+        )
+        if not m:
+            return None
+        try:
+            lat, lng = float(m.group(1)), float(m.group(2))
+            if -90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0:
+                return (round(lat, 6), round(lng, 6))
+        except Exception:
+            pass
+        return None
+
+    parsed = _parse_coords(s)
+    if parsed:
+        return {"lat": parsed[0], "lng": parsed[1], "source": "coords", "resolved_url": s}
+
+    # Resolve shortened Google Maps links (maps.app.goo.gl / goo.gl/maps)
+    if s.startswith("http://") or s.startswith("https://"):
+        try:
+            req = _ur.Request(s, headers={"User-Agent": "Mozilla/5.0 RajuBhaiOps/2.5"})
+            with _ur.urlopen(req, timeout=5.0) as resp:
+                final_url = resp.geturl() or s
+                parsed = _parse_coords(final_url)
+                if parsed:
+                    return {"lat": parsed[0], "lng": parsed[1], "source": "google_maps_redirect", "resolved_url": final_url}
+                # Some Google Maps share pages embed the exact coordinates in meta/HTML
+                snippet = resp.read(32768).decode("utf-8", errors="ignore")
+                parsed = _parse_coords(snippet)
+                if parsed:
+                    return {"lat": parsed[0], "lng": parsed[1], "source": "google_maps_page", "resolved_url": final_url}
+        except Exception:
+            pass
+        return None
+
+    # Geocode free-text address using Nominatim (exact street/locality search)
+    for query in (f"{s}, India" if "india" not in s.lower() else s, s):
+        try:
+            geo_url = f"https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&q={_up.quote_plus(query)}"
+            req = _ur.Request(geo_url, headers={"User-Agent": "RajuBhaiOpsApp/2.5 (field-ops)"})
+            with _ur.urlopen(req, timeout=4.0) as resp:
+                items = json.loads(resp.read().decode("utf-8"))
+                if items:
+                    return {
+                        "lat": round(float(items[0]["lat"]), 6),
+                        "lng": round(float(items[0]["lon"]), 6),
+                        "display_name": items[0].get("display_name", ""),
+                        "source": "nominatim",
+                    }
+        except Exception:
+            pass
+    return None
+
+
 # --- CUSTOMER & SKU ONBOARDING (CSV + SINGLE) ---
 def upsert_customer_record(data: Dict[str, Any], actor: str = "Owner") -> Dict[str, Any]:
     from app.database import _get_firestore_store
@@ -605,20 +678,17 @@ def upsert_customer_record(data: Dict[str, Any], actor: str = "Owner") -> Dict[s
     latitude = float(lat_val) if lat_val not in (None, "") else None
     longitude = float(lng_val) if lng_val not in (None, "") else None
 
-    # Auto-extract GPS coordinates if Priya pasted a Google Maps URL containing @lat,lng or q=lat,lng
+    # Auto-extract exact GPS coordinates from Google Maps URL (including maps.app.goo.gl short links) or address
     if (latitude is None or longitude is None) and maps_url:
-        m_coord = (
-            re.search(r"@(-?\d+\.\d+),(-?\d+\.\d+)", maps_url)
-            or re.search(r"[?&](?:q|ll|destination)=(-?\d+\.\d+),(-?\d+\.\d+)", maps_url)
-            or re.search(r"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)", maps_url)
-            or re.search(r"^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$", maps_url)
-        )
-        if m_coord:
-            try:
-                latitude = float(m_coord.group(1))
-                longitude = float(m_coord.group(2))
-            except Exception:
-                pass
+        geo = resolve_coords_from_text_or_url(maps_url)
+        if geo:
+            latitude = geo["lat"]
+            longitude = geo["lng"]
+    if (latitude is None or longitude is None) and location and location.lower() not in {"local wholesale market", "wholesale market", "main market"}:
+        geo = resolve_coords_from_text_or_url(location)
+        if geo:
+            latitude = geo["lat"]
+            longitude = geo["lng"]
 
     if not maps_url:
         from urllib.parse import quote_plus

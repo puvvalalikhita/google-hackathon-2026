@@ -179,14 +179,29 @@ async def root():
     )
 
 
+@app.get("/api/geocode")
+async def api_geocode(q: str = Query(default="")):
+    """Resolves any Google Maps link (including maps.app.goo.gl), raw lat,lng, or Indian street/shop address into exact coordinates."""
+    from app.commercial import resolve_coords_from_text_or_url
+
+    query = (q or "").strip()
+    if not query:
+        return {"ok": False, "error": "Enter an address, coordinates, or Google Maps link"}
+    res = await asyncio.to_thread(resolve_coords_from_text_or_url, query)
+    if not res:
+        return {"ok": False, "error": "Could not locate that address — try dragging the red pin on the map"}
+    return {"ok": True, **res}
+
+
 @app.get("/api/map-embed")
 async def api_map_embed(
     name: str = Query(default="Delivery Shop"),
     location: str = Query(default=""),
     lat: Optional[float] = Query(default=None),
     lng: Optional[float] = Query(default=None),
+    pick: int = Query(default=0),
 ):
-    """Serves a fast, interactive Google-Maps-tile WebView map pinned to the exact shop location."""
+    """Serves a fast, interactive Google-Maps-tile map pinned to the exact shop location (supports ?pick=1 click/drag pinning)."""
     import html as _html
     import urllib.parse as _up
     import urllib.request as _ur
@@ -299,7 +314,29 @@ async def api_map_embed(
     iconAnchor: [11, 22],
     popupAnchor: [0, -20]
   }});
-  L.marker([lat, lng], {{ icon: redPin }}).addTo(map).bindPopup({popup_js}).openPopup();
+  var pickMode = {1 if pick else 0};
+  var marker = L.marker([lat, lng], {{ icon: redPin, draggable: !!pickMode }}).addTo(map);
+  if (!pickMode) {{
+    marker.bindPopup({popup_js}).openPopup();
+  }} else {{
+    var hint = document.createElement('div');
+    hint.style.cssText = 'position:fixed;bottom:10px;right:10px;z-index:1000;background:rgba(15,23,42,0.88);color:#34d399;border-radius:8px;padding:5px 9px;font-size:11px;font-weight:700;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,0.25);';
+    hint.textContent = '🎯 Click map or drag pin for exact shop';
+    document.body.appendChild(hint);
+    function emitPin(pos) {{
+      var pLat = Number(pos.lat.toFixed(6));
+      var pLng = Number(pos.lng.toFixed(6));
+      hint.textContent = '📌 ' + pLat + ', ' + pLng;
+      try {{
+        window.parent.postMessage({{ type: 'map_pin_picked', lat: pLat, lng: pLng }}, '*');
+      }} catch (e) {{}}
+    }}
+    marker.on('dragend', function () {{ emitPin(marker.getLatLng()); }});
+    map.on('click', function (ev) {{
+      marker.setLatLng(ev.latlng);
+      emitPin(ev.latlng);
+    }});
+  }}
 </script>
 </body>
 </html>"""

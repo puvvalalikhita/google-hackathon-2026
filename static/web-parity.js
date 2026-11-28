@@ -115,47 +115,139 @@ function applyBusinessPreset(key) {
   showGlassToast?.("🏢 Industry Preset Loaded", `${p.type} (Unit: ${p.unit}) — tap Save to sync to AI!`, "cyan");
 }
 
-// --- 3. PRIYA'S ADD / EDIT SHOP MANAGER WITH GPS & LIVE MAP PREVIEW ---
-function updateOwnerShopMapPreview() {
+// --- 3. OWNER'S ADD / EDIT SHOP MANAGER WITH EXACT PIN PICKER, GEOCODER & GPS ---
+function setWebShopPinnedCoords(lat, lng, note = "") {
+  webShopLat = Number(Number(lat).toFixed(6));
+  webShopLng = Number(Number(lng).toFixed(6));
+  const urlEl = document.getElementById("shopFormMapsUrl");
+  if (urlEl) urlEl.value = `https://www.google.com/maps/search/?api=1&query=${webShopLat},${webShopLng}`;
+  const pinEl = document.getElementById("shopFormGpsBadge");
+  if (pinEl) {
+    pinEl.textContent = `📌 Exact Pin: ${webShopLat}, ${webShopLng}${note ? ` (${note})` : " — click/drag map pin to fine-tune"}`;
+    pinEl.classList.remove("hidden");
+  }
+}
+
+function updateOwnerShopMapPreview(forceReload = false) {
   const wrap = document.getElementById("ownerShopMapPreviewWrap");
   const frame = document.getElementById("ownerShopMapFrame");
-  const name = (document.getElementById("shopFormName")?.value || "Shop").trim();
+  const name = (document.getElementById("shopFormName")?.value || "Delivery Shop").trim();
   const loc = (document.getElementById("shopFormLocation")?.value || "").trim();
   if (!wrap || !frame) return;
-  if (webShopLat == null && loc.length < 3) {
-    wrap.classList.add("hidden");
-    return;
-  }
   wrap.classList.remove("hidden");
   const coordsQs = webShopLat != null && webShopLng != null ? `&lat=${webShopLat}&lng=${webShopLng}` : "";
-  const url = `/api/map-embed?name=${encodeURIComponent(name)}&location=${encodeURIComponent(loc)}${coordsQs}`;
-  if (frame.dataset.loadedUrl !== url) {
+  const url = `/api/map-embed?pick=1&name=${encodeURIComponent(name)}&location=${encodeURIComponent(loc)}${coordsQs}`;
+  if (forceReload || frame.dataset.loadedUrl !== url) {
     frame.dataset.loadedUrl = url;
     frame.src = url;
   }
 }
 
-function useCurrentGpsForShop() {
-  if (!navigator.geolocation) {
-    showGlassToast?.("GPS Unavailable", "Browser geolocation not supported — paste a Google Maps link instead.", "amber");
+// Listen for exact click / drag pin coordinates from the interactive map iframe
+window.addEventListener("message", (ev) => {
+  if (ev?.data?.type === "map_pin_picked" && typeof ev.data.lat === "number" && typeof ev.data.lng === "number") {
+    setWebShopPinnedCoords(ev.data.lat, ev.data.lng, "Exact map pin");
+    showGlassToast?.("📌 Exact Location Pinned", `${webShopLat}, ${webShopLng} — ready to save!`, "emerald");
+  }
+});
+
+async function findShopLocationOnMap(explicitQuery = null) {
+  const mapsInput = (document.getElementById("shopFormMapsUrl")?.value || "").trim();
+  const locInput = (document.getElementById("shopFormLocation")?.value || "").trim();
+  const nameInput = (document.getElementById("shopFormName")?.value || "").trim();
+  const q = (explicitQuery ?? (mapsInput || (locInput ? (nameInput ? `${nameInput}, ${locInput}` : locInput) : nameInput))).trim();
+  if (!q) {
+    showGlassToast?.("Enter Location", "Type Area/Market Location or paste a Google Maps link first.", "amber");
     return;
   }
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      webShopLat = Number(pos.coords.latitude.toFixed(5));
-      webShopLng = Number(pos.coords.longitude.toFixed(5));
-      const urlEl = document.getElementById("shopFormMapsUrl");
-      if (urlEl) urlEl.value = `https://www.google.com/maps/search/?api=1&query=${webShopLat},${webShopLng}`;
-      const pinEl = document.getElementById("shopFormGpsBadge");
-      if (pinEl) {
-        pinEl.textContent = `📌 GPS Pinned: ${webShopLat}, ${webShopLng}`;
-        pinEl.classList.remove("hidden");
+  try {
+    const res = await fetch(`/api/geocode?q=${encodeURIComponent(q)}`);
+    const data = await res.json().catch(() => ({}));
+    if (data.ok && data.lat != null && data.lng != null) {
+      setWebShopPinnedCoords(data.lat, data.lng, data.source === "nominatim" ? "Geocoded — drag pin if needed" : "Extracted from Maps link");
+      updateOwnerShopMapPreview(true);
+      showGlassToast?.("📍 Found on Map", `Pinned ${data.lat}, ${data.lng}. Click or drag the red pin to fine-tune!`, "emerald");
+      return;
+    }
+    // Fallback: try just the Area/Market Location alone if Shop Name + Area didn't match OSM
+    if (locInput && q !== locInput) {
+      const res2 = await fetch(`/api/geocode?q=${encodeURIComponent(locInput)}`);
+      const d2 = await res2.json().catch(() => ({}));
+      if (d2.ok && d2.lat != null && d2.lng != null) {
+        setWebShopPinnedCoords(d2.lat, d2.lng, "Area center — click/drag pin to exact shop");
+        updateOwnerShopMapPreview(true);
+        showGlassToast?.("📍 Area Found", `Centered on ${locInput}. Click or drag the red pin onto the exact shop!`, "cyan");
+        return;
       }
-      updateOwnerShopMapPreview();
-      showGlassToast?.("📌 GPS Pinned", `${webShopLat}, ${webShopLng} ready to save!`, "emerald");
+    }
+    updateOwnerShopMapPreview(true);
+    showGlassToast?.("Drop Pin Manually", "Could not auto-match that text — switch to Satellite on the map and click the exact shop!", "amber");
+  } catch {
+    updateOwnerShopMapPreview(true);
+  }
+}
+
+function useCurrentGpsForShop() {
+  if (!navigator.geolocation) {
+    showGlassToast?.("GPS Unavailable", "Paste a Google Maps link or click the red pin directly on the map.", "amber");
+    updateOwnerShopMapPreview(true);
+    return;
+  }
+  showGlassToast?.("📡 Locating...", "Getting best available GPS fix (sampling for 3s)...", "cyan");
+  let bestPos = null;
+  let finished = false;
+  let watchId = null;
+
+  const finalize = () => {
+    if (finished) return;
+    finished = true;
+    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    if (!bestPos) {
+      showGlassToast?.("Location Unavailable", "Enable location permission, paste a Google Maps link, or click the map directly.", "amber");
+      updateOwnerShopMapPreview(true);
+      return;
+    }
+    const acc = Math.round(bestPos.coords.accuracy || 0);
+    const isCoarseLaptop = acc > 150;
+    setWebShopPinnedCoords(
+      bestPos.coords.latitude,
+      bestPos.coords.longitude,
+      isCoarseLaptop ? `±${acc}m Wi-Fi/IP — drag pin on map for exact shop` : `±${acc}m GPS`
+    );
+    updateOwnerShopMapPreview(true);
+    if (isCoarseLaptop) {
+      showGlassToast?.(
+        `📍 Laptop Wi-Fi Estimate (±${acc}m)`,
+        "Laptops lack a GPS chip — click or drag the red pin on the map (or paste a Google Maps link) for the exact shop!",
+        "amber"
+      );
+    } else {
+      showGlassToast?.("📌 Exact GPS Pinned", `${webShopLat}, ${webShopLng} (±${acc}m) ready to save!`, "emerald");
+    }
+  };
+
+  const timer = setTimeout(finalize, 3500);
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      if (!bestPos || (pos.coords.accuracy || 99999) < (bestPos.coords.accuracy || 99999)) {
+        bestPos = pos;
+      }
+      // Stop immediately once we get a true high-accuracy GPS fix (<= 35m)
+      if ((pos.coords.accuracy || 99999) <= 35) {
+        clearTimeout(timer);
+        finalize();
+      }
     },
-    (err) => showGlassToast?.("GPS Error", err.message || "Enable location access or paste a Maps link.", "amber"),
-    { enableHighAccuracy: true, timeout: 8000 }
+    (err) => {
+      if (!bestPos) {
+        clearTimeout(timer);
+        finished = true;
+        if (watchId != null) navigator.geolocation.clearWatch(watchId);
+        showGlassToast?.("Location Blocked", `${err.message || "Permission denied"} — paste a Google Maps link or click on the map below!`, "amber");
+        updateOwnerShopMapPreview(true);
+      }
+    },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 8000 }
   );
 }
 
@@ -173,7 +265,7 @@ function resetWebShopForm() {
   setV("shopFormBalance", "10000");
   setV("shopFormCredit", "50000");
   document.getElementById("shopFormGpsBadge")?.classList.add("hidden");
-  document.getElementById("ownerShopMapPreviewWrap")?.classList.add("hidden");
+  updateOwnerShopMapPreview(true);
   const title = document.getElementById("shopFormTitle");
   if (title) title.textContent = "Add New Delivery Shop (Syncs to AI & Maps)";
   const btn = document.getElementById("shopFormSubmitBtn");
@@ -325,12 +417,14 @@ function applyOwnerNameAcrossWeb(name) {
   const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
   setText("ownerHitlTitle", `👩‍💼 ${owner} • Manager HITL`);
   setText("ownerProfileTitle", `${owner} • Owner`);
-  const dBtn = document.getElementById("opsTabDirect");
+  setText("ownerAuthModalTitle", `🔐 Owner / Manager Auth (${owner})`);
+  const dBtn = document.getElementById("chatTabDirect") || document.getElementById("opsTabDirect");
   if (dBtn) dBtn.textContent = `👤 ${owner} (Direct)`;
   const inp = document.getElementById("waChatInput");
   if (inp && opsChatChannel === "DIRECT") {
     inp.placeholder = `Direct message to ${owner} / Worker...`;
   }
+  if (typeof updateOwnerAuthUi === "function") updateOwnerAuthUi();
 }
 
 function cycleSnapSecurityMode() {
@@ -410,7 +504,7 @@ function handleWaFileSelected(event) {
   event.target.value = "";
 }
 
-// --- 5. TWO-WAY IN-APP VOIP CALLING (WHATSAPP STYLE) ---
+// --- 5. TWO-WAY IN-APP VOIP CALLING (WHATSAPP STYLE + LOW-LATENCY BINARY + WAKE LOCK) ---
 let webVoipCallId = null;
 let webVoipWs = null;
 let webVoipMicCtx = null;
@@ -419,6 +513,35 @@ let webVoipPlayCtx = null;
 let webVoipNextPlay = 0;
 let webVoipTimer = null;
 let webVoipSec = 0;
+let webVoipMuted = false;
+let webVoipWakeLock = null;
+
+async function acquireWebCallWakeLock() {
+  try {
+    if ("wakeLock" in navigator && !webVoipWakeLock) {
+      webVoipWakeLock = await navigator.wakeLock.request("screen");
+    }
+  } catch {}
+}
+
+function releaseWebCallWakeLock() {
+  try { webVoipWakeLock?.release(); } catch {}
+  webVoipWakeLock = null;
+}
+
+function toggleWebVoipMute() {
+  webVoipMuted = !webVoipMuted;
+  const btn = document.getElementById("voipMuteBtn");
+  if (btn) {
+    btn.textContent = webVoipMuted ? "🔇 Unmute" : "🎙️ Mute";
+    btn.className = webVoipMuted
+      ? "btn-tactile flex-1 py-2.5 rounded-2xl bg-amber-500/25 border border-amber-400/50 text-amber-200 font-bold text-xs"
+      : "btn-tactile flex-1 py-2.5 rounded-2xl bg-white/10 border border-white/20 text-white font-bold text-xs";
+  }
+  if (webVoipWs && webVoipWs.readyState === 1) {
+    try { webVoipWs.send(JSON.stringify({ type: "mute_state", muted: webVoipMuted })); } catch {}
+  }
+}
 
 function getWebVoipRole() {
   return activeWorkspaceRole === "DRIVER" ? "DRIVER" : "MANAGER";
@@ -431,6 +554,7 @@ function showVoipModal(title, statusText, showAccept = false) {
   document.getElementById("voipPeerTitle").textContent = title;
   document.getElementById("voipStatusText").textContent = statusText;
   document.getElementById("voipAcceptBtn")?.classList.toggle("hidden", !showAccept);
+  document.getElementById("voipMuteBtn")?.classList.toggle("hidden", showAccept);
 }
 
 function hideVoipModal() {
@@ -492,6 +616,8 @@ async function endWebVoipCall() {
 
 function cleanupWebVoipLocal() {
   webVoipCallId = null;
+  webVoipMuted = false;
+  releaseWebCallWakeLock();
   clearInterval(webVoipTimer);
   webVoipTimer = null;
   webVoipSec = 0;
@@ -501,6 +627,8 @@ function cleanupWebVoipLocal() {
   webVoipStream = null;
   try { webVoipMicCtx?.close(); } catch {}
   webVoipMicCtx = null;
+  document.getElementById("voipLinkBadge")?.classList.add("hidden");
+  document.getElementById("voipMuteBtn")?.classList.add("hidden");
   hideVoipModal();
 }
 
@@ -557,13 +685,14 @@ async function connectWebVoipWs(callId, role) {
   webVoipNextPlay = webVoipPlayCtx.currentTime;
 
   webVoipWs.onopen = async () => {
+    acquireWebCallWakeLock();
     try {
       webVoipStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       webVoipMicCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
       const src = webVoipMicCtx.createMediaStreamSource(webVoipStream);
       const proc = webVoipMicCtx.createScriptProcessor(512, 1, 1); // 32ms low-latency frames
       proc.onaudioprocess = (ev) => {
-        if (!webVoipWs || webVoipWs.readyState !== 1) return;
+        if (webVoipMuted || !webVoipWs || webVoipWs.readyState !== 1) return;
         if (webVoipWs.bufferedAmount > 16384) return; // drop stale frames instead of building lag
         const input = ev.inputBuffer.getChannelData(0);
         const frame = new Uint8Array(input.length + 1);
@@ -599,6 +728,9 @@ async function connectWebVoipWs(callId, role) {
       }
       const msg = JSON.parse(evt.data);
       if (msg.type === "peer_joined" || msg.type === "call_accepted" || msg.type === "call_connected") {
+        document.getElementById("voipAcceptBtn")?.classList.add("hidden");
+        document.getElementById("voipMuteBtn")?.classList.remove("hidden");
+        document.getElementById("voipLinkBadge")?.classList.remove("hidden");
         document.getElementById("voipStatusText").textContent = "🟢 Connected • 00:00";
         clearInterval(webVoipTimer);
         webVoipSec = 0;
@@ -775,10 +907,20 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 
   document.getElementById("activeStoreSelect")?.addEventListener("change", updateWorkerShopMap);
-  document.getElementById("shopFormLocation")?.addEventListener("input", updateOwnerShopMapPreview);
+  document.getElementById("shopFormMapsUrl")?.addEventListener("change", () => {
+    const val = (document.getElementById("shopFormMapsUrl")?.value || "").trim();
+    if (val) findShopLocationOnMap(val);
+  });
+  let _locPreviewTimer = null;
+  document.getElementById("shopFormLocation")?.addEventListener("input", () => {
+    clearTimeout(_locPreviewTimer);
+    _locPreviewTimer = setTimeout(() => updateOwnerShopMapPreview(), 500);
+  });
   setOpsChatChannel("DIRECT");
   setTimeout(() => {
     updateWorkerShopMap();
+    updateOwnerShopMapPreview();
     renderOwnerShopCards();
+    applyOwnerNameAcrossWeb();
   }, 900);
 });
