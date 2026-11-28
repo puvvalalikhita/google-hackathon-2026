@@ -89,6 +89,8 @@ data class DeliverExUiState(
     val activeP2pCall: com.deliverex.live.data.model.ActiveP2pCall? = null,
     val p2pCallSeconds: Int = 0,
     val p2pCallMuted: Boolean = false,
+    val p2pSpeakerOn: Boolean = true,
+    val p2pPeerConnected: Boolean = false,
     val roi: RoiCalculation = RoiCalculation(),
     val ownerAuthenticated: Boolean = false,
     val ownerAuthEnforced: Boolean = false,
@@ -148,6 +150,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
     private var callTimerJob: Job? = null
     private var p2pTimerJob: Job? = null
     private var p2pPollJob: Job? = null
+    private var activeP2pAudioCallId: String? = null
     private var lastRungCallId: String? = null
     private var openStreamBubbleId: String? = null
     private var openStreamRole: String? = null
@@ -190,9 +193,15 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         if (current == null || current.callId != remoteCall.callId || current.status != remoteCall.status) {
                             _uiState.update { it.copy(activeP2pCall = remoteCall) }
-                            if (remoteCall.status == "CONNECTED" && current?.status != "CONNECTED") {
+                            if (remoteCall.status == "CONNECTED") {
+                                if (!p2pCallClient.isOpenFor(remoteCall.callId)) {
+                                    connectP2pSocket(remoteCall, myRole)
+                                }
                                 beginFullDuplexP2pAudio(remoteCall)
                             }
+                        } else if (remoteCall.status == "CONNECTED" && !p2pCallClient.isOpenFor(remoteCall.callId)) {
+                            // Auto-reconnect P2P audio socket if network briefly blipped during an active call
+                            connectP2pSocket(remoteCall, myRole)
                         }
                     }
                 } else if (current != null && (current.status == "RINGING" || current.status == "CONNECTED")) {
@@ -276,6 +285,12 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         p2pCallClient.sendMuteState(next)
     }
 
+    fun toggleP2pSpeaker() {
+        val next = !_uiState.value.p2pSpeakerOn
+        _uiState.update { it.copy(p2pSpeakerOn = next) }
+        audioEngine.setP2pSpeakerphone(next)
+    }
+
     private fun connectP2pSocket(call: com.deliverex.live.data.model.ActiveP2pCall, role: String) {
         p2pCallClient.connect(
             baseUrl = prefs.baseUrl,
@@ -283,7 +298,28 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
             role = role,
             onEvent = { evt ->
                 when (evt) {
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.SocketOpened -> {
+                        val cur = _uiState.value.activeP2pCall
+                        if (cur != null && cur.callId == call.callId && cur.status == "CONNECTED") {
+                            beginFullDuplexP2pAudio(cur)
+                        }
+                    }
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.CallState -> {
+                        if (evt.peers >= 2) {
+                            _uiState.update { it.copy(p2pPeerConnected = true) }
+                        }
+                        if (evt.call.status == "CONNECTED") {
+                            _uiState.update { it.copy(activeP2pCall = evt.call) }
+                            beginFullDuplexP2pAudio(evt.call)
+                        }
+                    }
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.PeerJoined -> {
+                        _uiState.update { it.copy(p2pPeerConnected = evt.peers >= 2) }
+                    }
                     is com.deliverex.live.data.remote.P2pCallWsEvent.AudioChunk -> {
+                        if (!_uiState.value.p2pPeerConnected) {
+                            _uiState.update { it.copy(p2pPeerConnected = true) }
+                        }
                         audioEngine.enqueuePcm16k(evt.base64Pcm16k)
                     }
                     is com.deliverex.live.data.remote.P2pCallWsEvent.CallAccepted -> {
@@ -304,6 +340,9 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun beginFullDuplexP2pAudio(call: com.deliverex.live.data.model.ActiveP2pCall) {
+        if (activeP2pAudioCallId == call.callId) return
+        activeP2pAudioCallId = call.callId
+        audioEngine.configureP2pCallAudio(speakerOn = _uiState.value.p2pSpeakerOn)
         p2pTimerJob?.cancel()
         p2pTimerJob = viewModelScope.launch {
             while (isActive && _uiState.value.activeP2pCall?.status == "CONNECTED") {
@@ -324,6 +363,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun cleanupP2pCallLocal(msg: String?) {
+        activeP2pAudioCallId = null
         p2pTimerJob?.cancel()
         p2pCallClient.disconnect()
         audioEngine.stopMicCapture()
@@ -333,6 +373,8 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                 activeP2pCall = null,
                 p2pCallSeconds = 0,
                 p2pCallMuted = false,
+                p2pSpeakerOn = true,
+                p2pPeerConnected = false,
                 toastMessage = msg ?: it.toastMessage
             )
         }

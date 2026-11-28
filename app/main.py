@@ -1433,7 +1433,7 @@ async def ws_p2p_call(websocket: WebSocket, call_id: str, role: str):
             except Exception:
                 continue
             mtype = msg.get("type")
-            if mtype == "audio_chunk":
+            if mtype in {"audio_chunk", "audio"}:
                 await VOIP_CALLS.relay_to_peer(
                     call_id,
                     role_key,

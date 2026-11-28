@@ -607,7 +607,8 @@ fun DeliverExRootApp(
                         Text(peerName, color = pal.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                         Text(
                             text = when {
-                                isConnected -> "End-to-end live voice inside Raju Bhai Messaging"
+                                isConnected && state.p2pPeerConnected -> "🔊 Two-way voice linked • ${if (state.p2pSpeakerOn) "Speaker ON" else "Earpiece"}"
+                                isConnected -> "🟡 Linking live audio with $peerName..."
                                 isIncomingRinging -> "${call.callerName} is calling you directly in Chat"
                                 else -> "Waiting for $peerName to pick up..."
                             },
@@ -615,28 +616,11 @@ fun DeliverExRootApp(
                             fontSize = 12.sp
                         )
                         Spacer(Modifier.padding(top = 4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (isIncomingRinging) {
-                                androidx.compose.material3.Button(
-                                    onClick = { vm.endInAppCall("declined") },
-                                    modifier = Modifier.weight(1f),
-                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("❌ Decline", fontWeight = FontWeight.ExtraBold, color = Color.White)
-                                }
-                                androidx.compose.material3.Button(
-                                    onClick = { withMicPermission { vm.acceptIncomingP2pCall() } },
-                                    modifier = Modifier.weight(1f),
-                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.success),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("📞 Pick Up", fontWeight = FontWeight.ExtraBold, color = Color(0xFF041016))
-                                }
-                            } else if (isConnected) {
+                        if (isConnected) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
                                 androidx.compose.material3.OutlinedButton(
                                     onClick = { vm.toggleP2pMute() },
                                     modifier = Modifier.weight(1f),
@@ -645,25 +629,62 @@ fun DeliverExRootApp(
                                     Text(
                                         if (state.p2pCallMuted) "🎙️ Unmute" else "🔇 Mute",
                                         fontWeight = FontWeight.Bold,
-                                        color = Color.White
+                                        color = pal.textPrimary,
+                                        fontSize = 12.sp
                                     )
                                 }
-                                androidx.compose.material3.Button(
-                                    onClick = { vm.endInAppCall("ended") },
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = { vm.toggleP2pSpeaker() },
                                     modifier = Modifier.weight(1f),
-                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
                                     shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
                                 ) {
-                                    Text("📵 Hang Up", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    Text(
+                                        if (state.p2pSpeakerOn) "🔊 Speaker" else "📞 Earpiece",
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (state.p2pSpeakerOn) pal.primary else pal.textPrimary,
+                                        fontSize = 12.sp
+                                    )
                                 }
-                            } else {
-                                androidx.compose.material3.Button(
-                                    onClick = { vm.endInAppCall("ended") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
-                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-                                ) {
-                                    Text("📵 Cancel Call", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            }
+                            androidx.compose.material3.Button(
+                                onClick = { vm.endInAppCall("ended") },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                            ) {
+                                Text("📵 Hang Up", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (isIncomingRinging) {
+                                    androidx.compose.material3.Button(
+                                        onClick = { vm.endInAppCall("declined") },
+                                        modifier = Modifier.weight(1f),
+                                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("❌ Decline", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    }
+                                    androidx.compose.material3.Button(
+                                        onClick = { withMicPermission { vm.acceptIncomingP2pCall() } },
+                                        modifier = Modifier.weight(1f),
+                                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.success),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("📞 Pick Up", fontWeight = FontWeight.ExtraBold, color = Color(0xFF041016))
+                                    }
+                                } else {
+                                    androidx.compose.material3.Button(
+                                        onClick = { vm.endInAppCall("ended") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = pal.danger),
+                                        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("📵 Cancel Call", fontWeight = FontWeight.ExtraBold, color = Color.White)
+                                    }
                                 }
                             }
                         }

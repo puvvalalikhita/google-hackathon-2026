@@ -1,11 +1,11 @@
 # Raju Bhai — Real-Time Gemini Voice & Open-Source Ops Field Assistant
 
-> **📱 Download the Latest Android App (Raju Bhai v2.4.2 — Signed APK, Ready for Any Android Phone):**
-> **[⬇️ Download Raju-Bhai-v2.4.2.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.4.2.apk)**
+> **📱 Download the Latest Android App (Raju Bhai v2.5.0 — Signed APK, Ready for Any Android Phone):**
+> **[⬇️ Download Raju-Bhai-v2.5.0.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.0.apk)**
 > *Open the link on your Android phone → tap **Download** → tap the `.apk` file → **Install** (allow "Install unknown apps" once). Future updates arrive automatically inside the app as push notifications.*
 
 ### Live Links
-- **📱 Android App Direct Download (v2.4.2, Signed APK):** https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.4.2.apk
+- **📱 Android App Direct Download (v2.5.0, Signed APK):** https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.0.apk
 - **🌐 Live Web App & Backend (Cloud Run):** https://deliverex-live-353183969363.asia-south1.run.app
 - **📡 Open-Source Live Ops Push Channel (`ntfy`):** https://ntfy.sh/rajubhai-ops-353183969363
 - **🩺 Health & Version Check:** https://deliverex-live-353183969363.asia-south1.run.app/api/health | https://deliverex-live-353183969363.asia-south1.run.app/api/app/version
@@ -13,7 +13,8 @@
 - **🐳 1-Command Docker Start (No API Key / No `.env` Needed):** `docker compose up --build` → open http://localhost:8000
 - **🤖 Native Android Source (Kotlin + Jetpack Compose):** [`android-app/`](./android-app) (see [`android-app/PLAY_STORE_RELEASE_GUIDE.md`](./android-app/PLAY_STORE_RELEASE_GUIDE.md))
 
-### Highlights in `v2.4.2` (Android + Web Full Parity)
+### Highlights in `v2.5.0` (Android + Web Full Parity)
+- **Crystal-Clear Two-Way Mobile VoIP Calling (Worker ↔ Priya):** Full-duplex Android `MODE_IN_COMMUNICATION` audio routing (`MODIFY_AUDIO_SETTINGS`, Android 12+ `setCommunicationDevice` + legacy speakerphone, 40ms low-latency PCM relay, idempotent WebSocket attach), in-call **🔊 Speaker / 📞 Earpiece** toggle + live **`🔊 Two-way voice linked`** indicator, and single-instance Cloud Run affinity for zero call drop.
 - **Live Interactive Google Maps & 1-Tap Navigation:** Embedded Google-tile street/satellite shop map right inside the Worker screen with 1-tap **Redirect / Navigate** to Google Maps, plus Priya's **Add / Edit Shop** manager with GPS pinning & live map preview.
 - **9 Indian Languages Native Live Voice:** Native greetings and exact delivery logging in **Hinglish, हिंदी, বাংলা (Bangla), मराठी (Marathi), ગુજરાતી, ಕನ್ನಡ, తెలుగు, Tanglish, and English**.
 - **Ops Chat 2.0 + Two-Way In-App VoIP Calling:** Direct Worker ↔ Priya chat separated from Private AI Helper, playable voice messages, Snap Shield (View-Once / 60s disappearing), formatted **Account Ledger Statement PDF** & **GST Bill PDF**, and WhatsApp-style in-app two-way calls.

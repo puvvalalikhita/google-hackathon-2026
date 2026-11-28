@@ -419,13 +419,19 @@ function hideVoipModal() {
 
 async function initiateWebVoipCall() {
   const myRole = getWebVoipRole();
+  const calleeRole = myRole === "MANAGER" ? "DRIVER" : "MANAGER";
   const workerName = (document.getElementById("workerNameInput")?.value || "Raju Kumar").trim() || "Raju Kumar";
   const callerName = myRole === "MANAGER" ? "Priya Sharma (Owner)" : workerName;
   const calleeName = myRole === "MANAGER" ? workerName : "Priya Ma'am (Owner)";
   const res = await fetch("/api/call/initiate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ caller_role: myRole, caller_name: callerName }),
+    body: JSON.stringify({
+      caller_role: myRole,
+      caller_name: callerName,
+      callee_role: calleeRole,
+      callee_name: calleeName,
+    }),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.call?.call_id) {
@@ -440,7 +446,12 @@ async function initiateWebVoipCall() {
 async function acceptWebVoipCall() {
   if (!webVoipCallId) return;
   const myRole = getWebVoipRole();
-  await fetch(`/api/call/${encodeURIComponent(webVoipCallId)}/accept`, { method: "POST" });
+  const acceptor = myRole === "MANAGER" ? "Priya Sharma" : (document.getElementById("workerNameInput")?.value || "Raju Kumar");
+  await fetch(`/api/call/${encodeURIComponent(webVoipCallId)}/accept`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ acceptor_name: acceptor }),
+  });
   document.getElementById("voipAcceptBtn")?.classList.add("hidden");
   document.getElementById("voipStatusText").textContent = "🟢 Connected • Live Audio";
   connectWebVoipWs(webVoipCallId, myRole);
@@ -450,7 +461,11 @@ async function endWebVoipCall() {
   const cid = webVoipCallId;
   cleanupWebVoipLocal();
   if (cid) {
-    await fetch(`/api/call/${encodeURIComponent(cid)}/end`, { method: "POST" }).catch(() => {});
+    await fetch(`/api/call/${encodeURIComponent(cid)}/end`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ended_by: getWebVoipRole(), reason: "ended" }),
+    }).catch(() => {});
   }
 }
 
@@ -492,7 +507,7 @@ async function connectWebVoipWs(callId, role) {
         let bin = "";
         const bytes = new Uint8Array(pcm16.buffer);
         for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        webVoipWs.send(JSON.stringify({ type: "audio", data: btoa(bin) }));
+        webVoipWs.send(JSON.stringify({ type: "audio_chunk", data: btoa(bin) }));
       };
       src.connect(proc);
       proc.connect(webVoipMicCtx.destination);
@@ -502,7 +517,7 @@ async function connectWebVoipWs(callId, role) {
   webVoipWs.onmessage = (evt) => {
     try {
       const msg = JSON.parse(evt.data);
-      if (msg.type === "peer_joined" || msg.type === "call_connected") {
+      if (msg.type === "peer_joined" || msg.type === "call_accepted" || msg.type === "call_connected") {
         document.getElementById("voipStatusText").textContent = "🟢 Connected • 00:00";
         clearInterval(webVoipTimer);
         webVoipSec = 0;
@@ -515,7 +530,8 @@ async function connectWebVoipWs(callId, role) {
         }, 1000);
       } else if (msg.type === "call_ended") {
         cleanupWebVoipLocal();
-      } else if (msg.type === "audio" && msg.data && webVoipPlayCtx) {
+      } else if ((msg.type === "audio_chunk" || msg.type === "audio") && msg.data && webVoipPlayCtx) {
+        if (webVoipPlayCtx.state === "suspended") webVoipPlayCtx.resume().catch(() => {});
         const raw = atob(msg.data);
         const bytes = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
@@ -544,7 +560,7 @@ setInterval(async () => {
     const r = await fetch("/api/call/active");
     if (!r.ok) return;
     const d = await r.json();
-    const call = d.call;
+    const call = d.active_call || d.call;
     if (call && call.status === "RINGING") {
       const myRole = getWebVoipRole();
       if ((call.caller_role || "").toUpperCase() !== myRole) {
@@ -553,7 +569,7 @@ setInterval(async () => {
       }
     }
   } catch {}
-}, 3000);
+}, 2500);
 
 // --- 6. HOOK EXISTING RENDERERS FOR SEAMLESS SYNC ---
 window.addEventListener("DOMContentLoaded", () => {

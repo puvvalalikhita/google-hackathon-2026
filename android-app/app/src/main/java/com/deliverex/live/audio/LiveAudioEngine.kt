@@ -3,6 +3,8 @@ package com.deliverex.live.audio
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -10,6 +12,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -49,8 +52,64 @@ class LiveAudioEngine(private val context: Context) {
     private val p2pTrackLock = Any()
     private val p2pPlaybackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(capacity = 64)
     private var p2pPlaybackJob: Job? = null
+    private var p2pAudioFocusRequest: AudioFocusRequest? = null
     @Volatile
     private var aiSpeakingUntilMs: Long = 0L
+
+    private val audioManager: AudioManager?
+        get() = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+
+    fun configureP2pCallAudio(speakerOn: Boolean = true) {
+        val am = audioManager ?: return
+        runCatching {
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            p2pAudioFocusRequest = req
+            am.requestAudioFocus(req)
+        }
+        runCatching {
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+        }
+        setP2pSpeakerphone(speakerOn)
+    }
+
+    fun setP2pSpeakerphone(speakerOn: Boolean) {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val targetType = if (speakerOn) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                val dev = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
+                if (dev != null) {
+                    am.setCommunicationDevice(dev)
+                } else if (!speakerOn) {
+                    am.clearCommunicationDevice()
+                }
+            }
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = speakerOn
+        }
+    }
+
+    fun restoreAudioMode() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                am.clearCommunicationDevice()
+            }
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = false
+            am.mode = AudioManager.MODE_NORMAL
+            p2pAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            p2pAudioFocusRequest = null
+        }
+    }
 
     private var tts: TextToSpeech? = null
     @Volatile
@@ -114,6 +173,7 @@ class LiveAudioEngine(private val context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setSessionId(AudioManager.AUDIO_SESSION_ID_GENERATE)
             .build()
+        runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
         p2pTrack = track
         return track
     }
@@ -138,6 +198,7 @@ class LiveAudioEngine(private val context: Context) {
                 p2pTrack?.flush()
             }
         }
+        restoreAudioMode()
     }
 
     @SuppressLint("MissingPermission")
@@ -183,7 +244,7 @@ class LiveAudioEngine(private val context: Context) {
         record.startRecording()
 
         captureJob = scope.launch {
-            val frameSamples = 1600 // 100ms chunks at 16kHz
+            val frameSamples = 640 // 40ms low-latency voice chunks at 16kHz
             val shortBuf = ShortArray(frameSamples)
             val byteBuf = ByteArray(frameSamples * 2)
             while (isActive && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
@@ -267,7 +328,7 @@ class LiveAudioEngine(private val context: Context) {
         record.startRecording()
 
         captureJob = scope.launch {
-            val frameSamples = 1600 // 100ms chunks at 16kHz
+            val frameSamples = 640 // 40ms low-latency voice chunks at 16kHz
             val shortBuf = ShortArray(frameSamples)
             val byteBuf = ByteArray(frameSamples * 2)
 

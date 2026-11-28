@@ -123,13 +123,22 @@ class VoipCallManager:
     async def attach_ws(self, call_id: str, role: str, ws: WebSocket) -> None:
         r = role.upper()
         async with self._lock:
-            self._sockets.setdefault(call_id, {})[r] = ws
+            bucket = self._sockets.setdefault(call_id, {})
+            bucket[r] = ws
             call = dict(self._active_call) if (self._active_call and self._active_call["call_id"] == call_id) else None
+            peers = list(bucket.values())
+            peer_roles = list(bucket.keys())
         if call:
             try:
-                await ws.send_json({"type": "call_state", "call": call})
+                await ws.send_json({"type": "call_state", "call": call, "peers": len(peer_roles)})
             except Exception:
                 pass
+        if len(peer_roles) >= 2:
+            for peer_ws in peers:
+                try:
+                    await peer_ws.send_json({"type": "peer_joined", "peers": len(peer_roles), "roles": peer_roles})
+                except Exception:
+                    pass
 
     async def detach_ws(self, call_id: str, role: str) -> None:
         r = role.upper()
