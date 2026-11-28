@@ -1,17 +1,23 @@
 # Raju Bhai — Real-Time Gemini Voice & Open-Source Ops Field Assistant
 
-> **📱 Download the Android App (Raju Bhai v1.5.0 — Signed APK, Ready for Any Android Phone):**
-> **[⬇️ Download Raju-Bhai-v1.5.0.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v1.5.0.apk)**
+> **📱 Download the Latest Android App (Raju Bhai v2.4.2 — Signed APK, Ready for Any Android Phone):**
+> **[⬇️ Download Raju-Bhai-v2.4.2.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.4.2.apk)**
 > *Open the link on your Android phone → tap **Download** → tap the `.apk` file → **Install** (allow "Install unknown apps" once). Future updates arrive automatically inside the app as push notifications.*
 
 ### Live Links
-- **📱 Android App Direct Download (v1.5.0, Signed APK):** https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v1.5.0.apk
+- **📱 Android App Direct Download (v2.4.2, Signed APK):** https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.4.2.apk
 - **🌐 Live Web App & Backend (Cloud Run):** https://deliverex-live-353183969363.asia-south1.run.app
 - **📡 Open-Source Live Ops Push Channel (`ntfy`):** https://ntfy.sh/rajubhai-ops-353183969363
 - **🩺 Health & Version Check:** https://deliverex-live-353183969363.asia-south1.run.app/api/health | https://deliverex-live-353183969363.asia-south1.run.app/api/app/version
 - **📊 Pitch Deck (PDF & PPTX):** [`Raju_Bhai_Pitch_Deck.pdf`](./Raju_Bhai_Pitch_Deck.pdf) | [`Raju_Bhai_Pitch_Deck.pptx`](./Raju_Bhai_Pitch_Deck.pptx)
 - **🐳 1-Command Docker Start (No API Key / No `.env` Needed):** `docker compose up --build` → open http://localhost:8000
 - **🤖 Native Android Source (Kotlin + Jetpack Compose):** [`android-app/`](./android-app) (see [`android-app/PLAY_STORE_RELEASE_GUIDE.md`](./android-app/PLAY_STORE_RELEASE_GUIDE.md))
+
+### Highlights in `v2.4.2` (Android + Web Full Parity)
+- **Live Interactive Google Maps & 1-Tap Navigation:** Embedded Google-tile street/satellite shop map right inside the Worker screen with 1-tap **Redirect / Navigate** to Google Maps, plus Priya's **Add / Edit Shop** manager with GPS pinning & live map preview.
+- **9 Indian Languages Native Live Voice:** Native greetings and exact delivery logging in **Hinglish, हिंदी, বাংলা (Bangla), मराठी (Marathi), ગુજરાતી, ಕನ್ನಡ, తెలుగు, Tanglish, and English**.
+- **Ops Chat 2.0 + Two-Way In-App VoIP Calling:** Direct Worker ↔ Priya chat separated from Private AI Helper, playable voice messages, Snap Shield (View-Once / 60s disappearing), formatted **Account Ledger Statement PDF** & **GST Bill PDF**, and WhatsApp-style in-app two-way calls.
+- **Business Use Case & AI Setup + 6 Light/Dark Themes + New Brand Logo:** Industry presets, custom unit labels, Firestore persistence, Daylight Light default with 1-tap Dark toggle, and a clean Location Pin + Parcel + Voice Soundwaves icon.
 
 ---
 
