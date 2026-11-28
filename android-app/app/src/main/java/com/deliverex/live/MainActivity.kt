@@ -224,6 +224,7 @@ fun DeliverExRootApp(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 vm.checkForAppUpdate(silent = true)
+                vm.ensureActiveCallAliveOnResume()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -241,6 +242,28 @@ fun DeliverExRootApp(
         }
         onDispose {
             activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    // Keep screen awake during active calls & allow showing call controls over lock screen
+    androidx.compose.runtime.DisposableEffect(state.activeP2pCall != null, state.callActive) {
+        val activity = context as? android.app.Activity
+        val inCall = state.activeP2pCall != null || state.callActive
+        if (inCall) {
+            activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                activity?.setShowWhenLocked(true)
+                activity?.setTurnScreenOn(true)
+            }
+        } else {
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                activity?.setShowWhenLocked(false)
+                activity?.setTurnScreenOn(false)
+            }
+        }
+        onDispose {
+            activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 

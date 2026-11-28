@@ -1,15 +1,15 @@
 # Raju Bhai — Real-Time Gemini Voice & Open-Source Ops Field Assistant
 
-[![Latest Android Release](https://img.shields.io/badge/Android_App-v2.5.1_(Latest)-16a34a?style=for-the-badge&logo=android&logoColor=white)](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.1.apk)
+[![Latest Android Release](https://img.shields.io/badge/Android_App-v2.5.2_(Latest)-16a34a?style=for-the-badge&logo=android&logoColor=white)](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.2.apk)
 [![Live Web App](https://img.shields.io/badge/Web_App-Cloud_Run_Live-4285F4?style=for-the-badge&logo=googlecloud&logoColor=white)](https://deliverex-live-353183969363.asia-south1.run.app)
-[![Version Code](https://img.shields.io/badge/versionCode-19-6d28d9?style=for-the-badge)](https://deliverex-live-353183969363.asia-south1.run.app/api/app/version)
+[![Version Code](https://img.shields.io/badge/versionCode-20-6d28d9?style=for-the-badge)](https://deliverex-live-353183969363.asia-south1.run.app/api/app/version)
 
-> **📱 Download the Latest Android App (Raju Bhai v2.5.1 — Signed APK, Ready for Any Android Phone):**
-> **[⬇️ Download Raju-Bhai-v2.5.1.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.1.apk)**
+> **📱 Download the Latest Android App (Raju Bhai v2.5.2 — Signed APK, Ready for Any Android Phone):**
+> **[⬇️ Download Raju-Bhai-v2.5.2.apk](https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.2.apk)**
 > *Open the link on your Android phone → tap **Download** → tap the `.apk` file → **Install** (allow "Install unknown apps" once). Future updates arrive automatically inside the app as push notifications.*
 
 ### Live Links
-- **📱 Android App Direct Download (v2.5.1, Signed APK):** https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.1.apk
+- **📱 Android App Direct Download (v2.5.2, Signed APK):** https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.2.apk
 - **🌐 Live Web App & Backend (Cloud Run):** https://deliverex-live-353183969363.asia-south1.run.app
 - **📡 Open-Source Live Ops Push Channel (`ntfy`):** https://ntfy.sh/rajubhai-ops-353183969363
 - **🩺 Health & Version Check:** https://deliverex-live-353183969363.asia-south1.run.app/api/health | https://deliverex-live-353183969363.asia-south1.run.app/api/app/version
@@ -17,7 +17,8 @@
 - **🐳 1-Command Docker Start (No API Key / No `.env` Needed):** `docker compose up --build` → open http://localhost:8000
 - **🤖 Native Android Source (Kotlin + Jetpack Compose):** [`android-app/`](./android-app) (see [`android-app/PLAY_STORE_RELEASE_GUIDE.md`](./android-app/PLAY_STORE_RELEASE_GUIDE.md))
 
-### Highlights in `v2.5.1` (Android + Web Full Parity)
+### Highlights in `v2.5.2` (Android + Web Full Parity)
+- **Screen-Off & Background Call Continuity (`OngoingCallForegroundService`):** Two-way mobile calls and Live AI voice calls now stay 100% loud and clear even when your phone screen locks or turns off — powered by an Android `foregroundServiceType="microphone"` service, CPU `PARTIAL_WAKE_LOCK`, low-latency `WifiLock`, and `FLAG_KEEP_SCREEN_ON`.
 - **Editable Owner / Manager Name (Synced Across Android, Web, Firestore & Live AI):** Change your Owner Name from the Owner Login screen, ⚙️ Settings, or **Business → Profile**, and it automatically updates the top bar, Direct Chat, VoIP Calls, Manager Approvals, Worker phones, Web App, and Gemini Live voice!
 - **Crystal-Clear Two-Way Mobile VoIP Calling (Worker ↔ Priya):** Full-duplex Android `MODE_IN_COMMUNICATION` audio routing (`MODIFY_AUDIO_SETTINGS`, Android 12+ `setCommunicationDevice` + legacy speakerphone, 40ms low-latency PCM relay, idempotent WebSocket attach), in-call **🔊 Speaker / 📞 Earpiece** toggle + live **`🔊 Two-way voice linked`** indicator, and single-instance Cloud Run affinity for zero call drop.
 - **Live Interactive Google Maps & 1-Tap Navigation:** Embedded Google-tile street/satellite shop map right inside the Worker screen with 1-tap **Redirect / Navigate** to Google Maps, plus Priya's **Add / Edit Shop** manager with GPS pinning & live map preview.

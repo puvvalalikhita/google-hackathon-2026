@@ -47,10 +47,13 @@ class LiveAudioEngine(private val context: Context) {
     private val playbackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(capacity = 96)
     private var playbackJob: Job? = null
 
-    // Dedicated full-duplex 16kHz playback track for WhatsApp-style Worker <-> Priya Ma'am in-app calls
+    // Dedicated full-duplex 16kHz playback track for WhatsApp-style Worker <-> Owner in-app calls
     private var p2pTrack: AudioTrack? = null
     private val p2pTrackLock = Any()
-    private val p2pPlaybackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(capacity = 64)
+    private val p2pPlaybackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(
+        capacity = 48,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+    )
     private var p2pPlaybackJob: Job? = null
     private var p2pAudioFocusRequest: AudioFocusRequest? = null
     @Volatile
@@ -244,6 +247,7 @@ class LiveAudioEngine(private val context: Context) {
         record.startRecording()
 
         captureJob = scope.launch {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val frameSamples = 640 // 40ms low-latency voice chunks at 16kHz
             val shortBuf = ShortArray(frameSamples)
             val byteBuf = ByteArray(frameSamples * 2)

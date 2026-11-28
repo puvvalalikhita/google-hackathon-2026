@@ -294,6 +294,16 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         audioEngine.setP2pSpeakerphone(next)
     }
 
+    fun ensureActiveCallAliveOnResume() {
+        val call = _uiState.value.activeP2pCall ?: return
+        if (call.status == "CONNECTED") {
+            audioEngine.setP2pSpeakerphone(_uiState.value.p2pSpeakerOn)
+            if (!p2pCallClient.isOpenFor(call.callId)) {
+                connectP2pSocket(call, myP2pRole())
+            }
+        }
+    }
+
     private fun connectP2pSocket(call: com.deliverex.live.data.model.ActiveP2pCall, role: String) {
         p2pCallClient.connect(
             baseUrl = prefs.baseUrl,
@@ -345,6 +355,14 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
     private fun beginFullDuplexP2pAudio(call: com.deliverex.live.data.model.ActiveP2pCall) {
         if (activeP2pAudioCallId == call.callId) return
         activeP2pAudioCallId = call.callId
+        val myRole = myP2pRole()
+        val peerName = if (call.callerRole.equals(myRole, true)) call.calleeName else call.callerName
+        // Start Microphone Foreground Service + WakeLock + WifiLock BEFORE AudioRecord so screen-off never silences mic/speaker
+        com.deliverex.live.audio.OngoingCallForegroundService.start(
+            context = getApplication(),
+            peerName = peerName.ifBlank { "Voice Call" },
+            subtitle = "Two-way voice call active • Safe to turn screen off"
+        )
         audioEngine.configureP2pCallAudio(speakerOn = _uiState.value.p2pSpeakerOn)
         p2pTimerJob?.cancel()
         p2pTimerJob = viewModelScope.launch {
@@ -371,6 +389,9 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         p2pCallClient.disconnect()
         audioEngine.stopMicCapture()
         audioEngine.stopP2pPlayback()
+        if (!_uiState.value.callActive) {
+            com.deliverex.live.audio.OngoingCallForegroundService.stop(getApplication())
+        }
         _uiState.update {
             it.copy(
                 activeP2pCall = null,
@@ -676,6 +697,13 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         if (_uiState.value.backendConnected && !prefs.offlineDemoMode) {
+            if (hasMicPermission) {
+                com.deliverex.live.audio.OngoingCallForegroundService.start(
+                    context = getApplication(),
+                    peerName = "Raju Bhai AI",
+                    subtitle = "Live AI voice assistant active"
+                )
+            }
             wsClient.connect(
                 baseUrl = _uiState.value.baseUrl,
                 driverName = _uiState.value.driverName,
@@ -699,6 +727,9 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         wsClient.disconnect()
         audioEngine.stopMicCapture()
         audioEngine.flushPlayback()
+        if (activeP2pAudioCallId == null) {
+            com.deliverex.live.audio.OngoingCallForegroundService.stop(getApplication())
+        }
         openStreamBubbleId = null
         openStreamRole = null
         _uiState.update {
@@ -2169,6 +2200,7 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
         super.onCleared()
         p2pPollJob?.cancel()
         cleanupP2pCallLocal(null)
+        com.deliverex.live.audio.OngoingCallForegroundService.stop(getApplication())
         stopVoiceMessagePlayback()
         callTimerJob?.cancel()
         wsClient.disconnect()

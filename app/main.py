@@ -335,15 +335,15 @@ async def api_app_version():
     ntfy = get_ntfy_config()
     return {
         "app_name": "Raju Bhai",
-        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "19")),
-        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.1").strip(),
+        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "20")),
+        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.2").strip(),
         "apk_url": os.getenv(
             "ANDROID_APK_URL",
-            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.1.apk",
+            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.2.apk",
         ).strip(),
         "release_notes": os.getenv(
             "ANDROID_RELEASE_NOTES",
-            "Raju Bhai v2.5.1: Editable Owner/Manager Name synced across Android, Web, Firestore & Gemini Live AI, plus crystal-clear two-way Worker <-> Owner VoIP calling with Speaker/Earpiece toggle.",
+            "Raju Bhai v2.5.2: Calls now stay 100% audible even when your phone screen locks or turns off (Foreground Microphone Service + CPU/Wi-Fi WakeLocks + Keep-Screen-On).",
         ).strip(),
         "force_update": os.getenv("ANDROID_FORCE_UPDATE", "false").strip().lower() in {"true", "1", "yes"},
         "ntfy_topic": ntfy["topic"],
