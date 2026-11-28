@@ -504,31 +504,76 @@ function cleanupWebVoipLocal() {
   hideVoipModal();
 }
 
+const MULAW_BIAS = 0x84;
+const MULAW_CLIP = 32635;
+const MULAW_DECODE = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const mu = ~i & 0xff;
+  const sign = mu & 0x80;
+  const exp = (mu >> 4) & 0x07;
+  const man = mu & 0x0f;
+  let sample = (((man << 3) + MULAW_BIAS) << exp) - MULAW_BIAS;
+  if (sign) sample = -sample;
+  MULAW_DECODE[i] = sample / 32768.0;
+}
+
+function linearToMulawByte(s) {
+  let sign = 0;
+  if (s < 0) {
+    sign = 0x80;
+    s = -s;
+  }
+  if (s > MULAW_CLIP) s = MULAW_CLIP;
+  s += MULAW_BIAS;
+  let exp = 7;
+  for (let mask = 0x4000; exp > 0 && (s & mask) === 0; exp--, mask >>= 1) {}
+  const man = (s >> (exp + 3)) & 0x0f;
+  return ~(sign | (exp << 4) | man) & 0xff;
+}
+
+function playWebVoipFloatSamples(floatSamples) {
+  if (!webVoipPlayCtx || !floatSamples.length) return;
+  if (webVoipPlayCtx.state === "suspended") webVoipPlayCtx.resume().catch(() => {});
+  const buf = webVoipPlayCtx.createBuffer(1, floatSamples.length, 16000);
+  buf.getChannelData(0).set(floatSamples);
+  const src = webVoipPlayCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(webVoipPlayCtx.destination);
+  const now = webVoipPlayCtx.currentTime;
+  // Clamp jitter buffer drift to <= 140ms so audio stays snappy & real-time
+  if (webVoipNextPlay < now || webVoipNextPlay > now + 0.14) {
+    webVoipNextPlay = now + 0.02;
+  }
+  src.start(webVoipNextPlay);
+  webVoipNextPlay += buf.duration;
+}
+
 async function connectWebVoipWs(callId, role) {
   if (webVoipWs) return;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   webVoipWs = new WebSocket(`${proto}//${location.host}/ws/p2p-call/${encodeURIComponent(callId)}/${encodeURIComponent(role)}`);
+  webVoipWs.binaryType = "arraybuffer";
   webVoipPlayCtx = webVoipPlayCtx || new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
   webVoipNextPlay = webVoipPlayCtx.currentTime;
 
   webVoipWs.onopen = async () => {
     try {
-      webVoipStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      webVoipStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       webVoipMicCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
       const src = webVoipMicCtx.createMediaStreamSource(webVoipStream);
-      const proc = webVoipMicCtx.createScriptProcessor(2048, 1, 1);
+      const proc = webVoipMicCtx.createScriptProcessor(512, 1, 1); // 32ms low-latency frames
       proc.onaudioprocess = (ev) => {
         if (!webVoipWs || webVoipWs.readyState !== 1) return;
+        if (webVoipWs.bufferedAmount > 16384) return; // drop stale frames instead of building lag
         const input = ev.inputBuffer.getChannelData(0);
-        const pcm16 = new Int16Array(input.length);
+        const frame = new Uint8Array(input.length + 1);
+        frame[0] = 0x02; // 16kHz G.711 u-law binary header
         for (let i = 0; i < input.length; i++) {
-          const s = Math.max(-1, Math.min(1, input[i]));
-          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+          const clamped = Math.max(-1, Math.min(1, input[i]));
+          const pcm = clamped < 0 ? Math.round(clamped * 32768) : Math.round(clamped * 32767);
+          frame[i + 1] = linearToMulawByte(pcm);
         }
-        let bin = "";
-        const bytes = new Uint8Array(pcm16.buffer);
-        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        webVoipWs.send(JSON.stringify({ type: "audio_chunk", data: btoa(bin) }));
+        webVoipWs.send(frame.buffer);
       };
       src.connect(proc);
       proc.connect(webVoipMicCtx.destination);
@@ -537,6 +582,21 @@ async function connectWebVoipWs(callId, role) {
 
   webVoipWs.onmessage = (evt) => {
     try {
+      if (evt.data instanceof ArrayBuffer) {
+        const bytes = new Uint8Array(evt.data);
+        if (bytes.length < 2) return;
+        if (bytes[0] === 0x02) {
+          const out = new Float32Array(bytes.length - 1);
+          for (let i = 1; i < bytes.length; i++) out[i - 1] = MULAW_DECODE[bytes[i]];
+          playWebVoipFloatSamples(out);
+        } else if (bytes[0] === 0x01) {
+          const pcm16 = new Int16Array(evt.data, 1);
+          const out = new Float32Array(pcm16.length);
+          for (let i = 0; i < pcm16.length; i++) out[i] = pcm16[i] / 32768.0;
+          playWebVoipFloatSamples(out);
+        }
+        return;
+      }
       const msg = JSON.parse(evt.data);
       if (msg.type === "peer_joined" || msg.type === "call_accepted" || msg.type === "call_connected") {
         document.getElementById("voipStatusText").textContent = "🟢 Connected • 00:00";
@@ -552,21 +612,13 @@ async function connectWebVoipWs(callId, role) {
       } else if (msg.type === "call_ended") {
         cleanupWebVoipLocal();
       } else if ((msg.type === "audio_chunk" || msg.type === "audio") && msg.data && webVoipPlayCtx) {
-        if (webVoipPlayCtx.state === "suspended") webVoipPlayCtx.resume().catch(() => {});
         const raw = atob(msg.data);
         const bytes = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
         const pcm16 = new Int16Array(bytes.buffer);
-        const buf = webVoipPlayCtx.createBuffer(1, pcm16.length, 16000);
-        const ch = buf.getChannelData(0);
-        for (let i = 0; i < pcm16.length; i++) ch[i] = pcm16[i] / 32768.0;
-        const src = webVoipPlayCtx.createBufferSource();
-        src.buffer = buf;
-        src.connect(webVoipPlayCtx.destination);
-        const now = webVoipPlayCtx.currentTime;
-        if (webVoipNextPlay < now) webVoipNextPlay = now + 0.02;
-        src.start(webVoipNextPlay);
-        webVoipNextPlay += buf.duration;
+        const out = new Float32Array(pcm16.length);
+        for (let i = 0; i < pcm16.length; i++) out[i] = pcm16[i] / 32768.0;
+        playWebVoipFloatSamples(out);
       }
     } catch {}
   };

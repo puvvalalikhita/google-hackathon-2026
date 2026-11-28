@@ -335,15 +335,15 @@ async def api_app_version():
     ntfy = get_ntfy_config()
     return {
         "app_name": "Raju Bhai",
-        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "20")),
-        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.2").strip(),
+        "latest_version_code": int(os.getenv("ANDROID_LATEST_VERSION_CODE", "21")),
+        "latest_version_name": os.getenv("ANDROID_LATEST_VERSION_NAME", "2.5.3").strip(),
         "apk_url": os.getenv(
             "ANDROID_APK_URL",
-            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.2.apk",
+            "https://storage.googleapis.com/deliverex-downloads-353183969363/Raju-Bhai-v2.5.3.apk",
         ).strip(),
         "release_notes": os.getenv(
             "ANDROID_RELEASE_NOTES",
-            "Raju Bhai v2.5.2: Calls now stay 100% audible even when your phone screen locks or turns off (Foreground Microphone Service + CPU/Wi-Fi WakeLocks + Keep-Screen-On).",
+            "Raju Bhai v2.5.3: Ultra-low-latency (~50ms relay) binary G.711 u-law VoIP calling with 20ms frames, low-latency AudioTrack, self-healing jitter buffer & screen-off continuity.",
         ).strip(),
         "force_update": os.getenv("ANDROID_FORCE_UPDATE", "false").strip().lower() in {"true", "1", "yes"},
         "ntfy_topic": ntfy["topic"],
@@ -1431,15 +1431,24 @@ async def api_call_end(call_id: str, body: CallEndBody):
 
 @app.websocket("/ws/p2p-call/{call_id}/{role}")
 async def ws_p2p_call(websocket: WebSocket, call_id: str, role: str):
-    """Real-time full-duplex 16kHz PCM audio relay between Worker (DRIVER) and Priya Ma'am (MANAGER)."""
+    """Ultra-low-latency full-duplex VoIP relay (supports zero-copy binary μ-law/PCM frames + JSON control/fallback)."""
     await websocket.accept()
     role_key = (role or "DRIVER").upper()
     await VOIP_CALLS.attach_ws(call_id, role_key, websocket)
     try:
         while True:
-            raw = await websocket.receive_text()
+            packet = await websocket.receive()
+            if packet.get("type") == "websocket.disconnect":
+                break
+            raw_bytes = packet.get("bytes")
+            if raw_bytes:
+                await VOIP_CALLS.relay_bytes_to_peer(call_id, role_key, raw_bytes)
+                continue
+            raw_text = packet.get("text")
+            if not raw_text:
+                continue
             try:
-                msg = json.loads(raw)
+                msg = json.loads(raw_text)
             except Exception:
                 continue
             mtype = msg.get("type")

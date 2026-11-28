@@ -47,11 +47,12 @@ class LiveAudioEngine(private val context: Context) {
     private val playbackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(capacity = 96)
     private var playbackJob: Job? = null
 
-    // Dedicated full-duplex 16kHz playback track for WhatsApp-style Worker <-> Owner in-app calls
+    // Dedicated ultra-low-latency 16kHz playback track for WhatsApp-style Worker <-> Owner calls
     private var p2pTrack: AudioTrack? = null
     private val p2pTrackLock = Any()
+    // Tight 6-frame (120ms max) jitter buffer with DROP_OLDEST so delay never accumulates!
     private val p2pPlaybackQueue = kotlinx.coroutines.channels.Channel<ByteArray>(
-        capacity = 48,
+        capacity = 6,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
     )
     private var p2pPlaybackJob: Job? = null
@@ -136,14 +137,26 @@ class LiveAudioEngine(private val context: Context) {
     private fun startP2pPlaybackWorker() {
         p2pPlaybackJob?.cancel()
         p2pPlaybackJob = scope.launch(Dispatchers.IO) {
-            for (bytes in p2pPlaybackQueue) {
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+            for (firstBytes in p2pPlaybackQueue) {
+                // Self-healing jitter catch-up: if network burst queued >2 frames, skip stale frames
+                val batch = ArrayList<ByteArray>(4)
+                batch.add(firstBytes)
+                while (true) {
+                    val next = p2pPlaybackQueue.tryReceive().getOrNull() ?: break
+                    batch.add(next)
+                }
+                val startIdx = (batch.size - 2).coerceAtLeast(0)
                 synchronized(p2pTrackLock) {
                     runCatching {
                         val track = ensureP2pAudioTrack()
                         if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
                             track.play()
                         }
-                        track.write(bytes, 0, bytes.size)
+                        for (i in startIdx until batch.size) {
+                            val bytes = batch[i]
+                            track.write(bytes, 0, bytes.size)
+                        }
                     }
                 }
             }
@@ -157,7 +170,7 @@ class LiveAudioEngine(private val context: Context) {
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(3200)
+        ).coerceAtLeast(1280)
         val track = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -172,13 +185,34 @@ class LiveAudioEngine(private val context: Context) {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf * 3)
+            .setBufferSizeInBytes(minBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setSessionId(AudioManager.AUDIO_SESSION_ID_GENERATE)
             .build()
         runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
         p2pTrack = track
         return track
+    }
+
+    fun enqueueBinaryVoipFrame(frame: ByteArray) {
+        if (frame.size < 2) return
+        when (frame[0].toInt() and 0xFF) {
+            0x02 -> {
+                // Decode G.711 u-law (1 byte/sample) -> PCM16 LE (2 bytes/sample) in O(N) table lookup
+                val sampleCount = frame.size - 1
+                val pcmBytes = ByteArray(sampleCount * 2)
+                for (i in 0 until sampleCount) {
+                    val s = MULAW_DECODE_TABLE[frame[i + 1].toInt() and 0xFF].toInt()
+                    pcmBytes[i * 2] = (s and 0xFF).toByte()
+                    pcmBytes[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                }
+                p2pPlaybackQueue.trySend(pcmBytes)
+            }
+            0x01 -> {
+                p2pPlaybackQueue.trySend(frame.copyOfRange(1, frame.size))
+            }
+        }
     }
 
     fun enqueuePcm16k(base64Pcm16k: String) {
@@ -205,8 +239,8 @@ class LiveAudioEngine(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun startP2pMicCapture(
-        onAudioChunk: (base64Pcm16k: String) -> Unit,
+    fun startP2pMicCaptureBinary(
+        onBinaryFrame: (frame: ByteArray) -> Unit,
         onError: (String) -> Unit
     ) {
         stopMicCapture()
@@ -215,14 +249,14 @@ class LiveAudioEngine(private val context: Context) {
             sampleRate,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(3200)
+        ).coerceAtLeast(1280)
         val record = try {
             AudioRecord(
                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
+                minBuf
             )
         } catch (t: Throwable) {
             onError("Microphone unavailable: ${t.message}")
@@ -248,23 +282,56 @@ class LiveAudioEngine(private val context: Context) {
 
         captureJob = scope.launch {
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
-            val frameSamples = 640 // 40ms low-latency voice chunks at 16kHz
+            val frameSamples = 320 // 20ms VoIP frame at 16kHz (standard WebRTC/WhatsApp cadence)
             val shortBuf = ShortArray(frameSamples)
-            val byteBuf = ByteArray(frameSamples * 2)
             while (isActive && record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 val read = record.read(shortBuf, 0, frameSamples)
                 if (read > 0) {
+                    val out = ByteArray(read + 1)
+                    out[0] = 0x02 // 16kHz G.711 u-law binary frame header
                     for (i in 0 until read) {
-                        val s = shortBuf[i].toInt()
-                        byteBuf[i * 2] = (s and 0xFF).toByte()
-                        byteBuf[i * 2 + 1] = ((s shr 8) and 0xFF).toByte()
+                        out[i + 1] = linearToMulaw(shortBuf[i].toInt())
                     }
-                    val b64 = Base64.encodeToString(byteBuf, 0, read * 2, Base64.NO_WRAP)
-                    onAudioChunk(b64)
+                    onBinaryFrame(out)
                 } else {
-                    delay(15)
+                    delay(10)
                 }
             }
+        }
+    }
+
+    companion object {
+        private const val MULAW_BIAS = 0x84
+        private const val MULAW_CLIP = 32635
+
+        private val MULAW_DECODE_TABLE = ShortArray(256) { i ->
+            val mu = i.inv() and 0xFF
+            val sign = mu and 0x80
+            val exponent = (mu shr 4) and 0x07
+            val mantissa = mu and 0x0F
+            var sample = ((mantissa shl 3) + MULAW_BIAS) shl exponent
+            sample -= MULAW_BIAS
+            (if (sign != 0) -sample else sample).toShort()
+        }
+
+        fun linearToMulaw(sample: Int): Byte {
+            var s = sample
+            val sign = if (s < 0) {
+                s = -s
+                0x80
+            } else {
+                0
+            }
+            if (s > MULAW_CLIP) s = MULAW_CLIP
+            s += MULAW_BIAS
+            var exponent = 7
+            var expMask = 0x4000
+            while (exponent > 0 && (s and expMask) == 0) {
+                exponent--
+                expMask = expMask shr 1
+            }
+            val mantissa = (s shr (exponent + 3)) and 0x0F
+            return ((sign or (exponent shl 4) or mantissa).inv() and 0xFF).toByte()
         }
     }
 

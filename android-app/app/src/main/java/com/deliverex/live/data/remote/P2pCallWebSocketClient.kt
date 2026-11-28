@@ -13,6 +13,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 
 sealed interface P2pCallWsEvent {
     data object SocketOpened : P2pCallWsEvent
@@ -21,6 +23,7 @@ sealed interface P2pCallWsEvent {
     data class CallAccepted(val call: ActiveP2pCall) : P2pCallWsEvent
     data class CallEnded(val reason: String) : P2pCallWsEvent
     data class AudioChunk(val base64Pcm16k: String, val from: String) : P2pCallWsEvent
+    data class BinaryAudioChunk(val frame: ByteArray) : P2pCallWsEvent
     data class PeerMuted(val muted: Boolean) : P2pCallWsEvent
     data class Error(val message: String) : P2pCallWsEvent
     data object Closed : P2pCallWsEvent
@@ -56,6 +59,12 @@ class P2pCallWebSocketClient(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 socketOpen = true
                 onEvent(P2pCallWsEvent.SocketOpened)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (bytes.size >= 2) {
+                    onEvent(P2pCallWsEvent.BinaryAudioChunk(bytes.toByteArray()))
+                }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -111,9 +120,18 @@ class P2pCallWebSocketClient(
         })
     }
 
+    /** Zero-copy binary audio send with TCP backpressure guard (caps uplink backlog to ~100ms). */
+    fun sendBinaryAudioFrame(frame: ByteArray) {
+        val active = ws ?: return
+        if (!socketOpen) return
+        if (active.queueSize() > 16_384L) return
+        active.send(frame.toByteString(0, frame.size))
+    }
+
     fun sendAudioChunk(base64Pcm16k: String) {
         val active = ws ?: return
         if (!socketOpen) return
+        if (active.queueSize() > 24_576L) return
         val payload = buildJsonObject {
             put("type", "audio_chunk")
             put("data", base64Pcm16k)

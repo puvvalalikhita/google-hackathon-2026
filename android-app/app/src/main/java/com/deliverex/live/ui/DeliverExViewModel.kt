@@ -329,6 +329,12 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                     is com.deliverex.live.data.remote.P2pCallWsEvent.PeerJoined -> {
                         _uiState.update { it.copy(p2pPeerConnected = evt.peers >= 2) }
                     }
+                    is com.deliverex.live.data.remote.P2pCallWsEvent.BinaryAudioChunk -> {
+                        if (!_uiState.value.p2pPeerConnected) {
+                            _uiState.update { it.copy(p2pPeerConnected = true) }
+                        }
+                        audioEngine.enqueueBinaryVoipFrame(evt.frame)
+                    }
                     is com.deliverex.live.data.remote.P2pCallWsEvent.AudioChunk -> {
                         if (!_uiState.value.p2pPeerConnected) {
                             _uiState.update { it.copy(p2pPeerConnected = true) }
@@ -371,10 +377,10 @@ class DeliverExViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update { it.copy(p2pCallSeconds = it.p2pCallSeconds + 1) }
             }
         }
-        audioEngine.startP2pMicCapture(
-            onAudioChunk = { b64 ->
+        audioEngine.startP2pMicCaptureBinary(
+            onBinaryFrame = { frame ->
                 if (!_uiState.value.p2pCallMuted) {
-                    p2pCallClient.sendAudioChunk(b64)
+                    p2pCallClient.sendBinaryAudioFrame(frame)
                 }
             },
             onError = { err ->
