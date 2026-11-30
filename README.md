@@ -13,6 +13,7 @@
 - **🌐 Live Web App & Backend (Cloud Run):** https://deliverex-live-353183969363.asia-south1.run.app
 - **📡 Open-Source Live Ops Push Channel (`ntfy`):** https://ntfy.sh/rajubhai-ops-353183969363
 - **🩺 Health & Version Check:** https://deliverex-live-353183969363.asia-south1.run.app/api/health | https://deliverex-live-353183969363.asia-south1.run.app/api/app/version
+- **📊 Official H2S Submission Deck (PDF & PPTX):** [`Raju_Bhai_H2S_Submission.pdf`](./Raju_Bhai_H2S_Submission.pdf) | [`Raju_Bhai_H2S_Submission.pptx`](./Raju_Bhai_H2S_Submission.pptx)
 - **📊 Pitch Deck (PDF & PPTX):** [`Raju_Bhai_Pitch_Deck.pdf`](./Raju_Bhai_Pitch_Deck.pdf) | [`Raju_Bhai_Pitch_Deck.pptx`](./Raju_Bhai_Pitch_Deck.pptx)
 - **🐳 1-Command Docker Start (No API Key / No `.env` Needed):** `docker compose up --build` → open http://localhost:8000
 - **🤖 Native Android Source (Kotlin + Jetpack Compose):** [`android-app/`](./android-app) (see [`android-app/PLAY_STORE_RELEASE_GUIDE.md`](./android-app/PLAY_STORE_RELEASE_GUIDE.md))
