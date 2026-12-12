@@ -142,7 +142,8 @@ html, body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   background-color: var(--bg-deep);
   color: #f9fafb;
-  overflow-x: hidden;
+  /* Use clip instead of hidden so position: sticky works on the left sidebar */
+  overflow-x: clip;
 }
 
 h1, h2, h3, h4, .font-heading {
