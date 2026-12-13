@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261212_01" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261213_12" />
 </head>
 <body class="min-h-screen flex flex-col lg:flex-row relative selection:bg-amber-400/30 selection:text-amber-100">
 
@@ -24,8 +24,8 @@
     <div class="scene-grain"></div>
   </div>
 
-  <!-- PRO MAX SPATIAL LEFT COMMAND SIDEBAR -->
-  <aside class="sidebar-rail relative z-40 w-full lg:w-[272px] shrink-0 lg:sticky lg:top-0 lg:h-screen lg:self-start flex flex-col justify-between p-4 gap-4 overflow-y-auto">
+  <!-- PRO MAX SPATIAL LEFT COMMAND SIDEBAR (Fixed constant rail on desktop) -->
+  <aside class="sidebar-rail relative z-40 w-full lg:w-[272px] shrink-0 lg:fixed lg:inset-y-0 lg:left-0 lg:h-screen flex flex-col justify-between p-4 gap-4 overflow-y-auto">
     <div class="space-y-4">
       <!-- Brand Identity -->
       <div class="flex items-center gap-3">
@@ -154,7 +154,7 @@
   </aside>
 
   <!-- RIGHT MAIN BENTO WORKSPACE -->
-  <div class="flex-1 min-w-0 relative z-10 flex flex-col">
+  <div class="workspace-right-pane flex-1 min-w-0 relative z-10 flex flex-col lg:ml-[272px]">
 
     <!-- MAIN VIEW 1: PRO MAX ASYMMETRIC BENTO COMMAND CENTER -->
     <main id="opsView" class="flex-1 max-w-[1600px] w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
@@ -275,8 +275,8 @@
       <!-- ASYMMETRIC PRO MAX BENTO WORKSPACE (5 Col Voice Studio + 7 Col Agent & ERP Command) -->
       <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
 
-        <!-- LEFT BENTO HERO (5 cols): VOICE AI STUDIO & MULTIMODAL HANDSET -->
-        <section class="xl:col-span-5 flex flex-col">
+        <!-- LEFT BENTO HERO (5 cols): VOICE AI STUDIO & MULTIMODAL HANDSET (Sticky while right side scrolls) -->
+        <section class="xl:col-span-5 flex flex-col xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto pr-0.5">
           <div class="glass-4d handset-chassis rounded-[28px] overflow-hidden flex flex-col">
             <!-- Handset Header -->
             <div class="px-4 pt-3 pb-2.5 border-b border-white/10 bg-slate-950/55">

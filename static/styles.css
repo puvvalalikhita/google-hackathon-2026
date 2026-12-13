@@ -142,7 +142,7 @@ html, body {
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   background-color: var(--bg-deep);
   color: #f9fafb;
-  /* Use clip instead of hidden so position: sticky works on the left sidebar */
+  /* Use clip instead of hidden so position: sticky works cleanly on desktop panels */
   overflow-x: clip;
 }
 
@@ -168,6 +168,23 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   -webkit-backdrop-filter: blur(28px) saturate(170%);
   border-right: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow: 16px 0 42px -12px rgba(0, 0, 0, 0.72), inset -1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
+@media (min-width: 1024px) {
+  .sidebar-rail {
+    position: fixed !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 272px;
+    height: 100vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .workspace-right-pane {
+    margin-left: 272px;
+    width: calc(100% - 272px);
+  }
 }
 
 /* --- 4D VOLUMETRIC AMBIENT SCENE (Spatial Backdrop + Time Drift) --- */
