@@ -231,6 +231,7 @@ function applyWorkspaceRole(role) {
     if (btn) btn.style.display = isDriverOnly ? "none" : "";
   });
   if (isDriverOnly && typeof switchMainView === "function") switchMainView("ops");
+  if (window.RajuLayout && typeof window.RajuLayout.refresh === "function") window.RajuLayout.refresh();
 }
 
 function onWorkspaceRoleChange() {
