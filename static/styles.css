@@ -1194,6 +1194,72 @@ html.light-mode ::-webkit-scrollbar-corner {
   border-color: rgba(251, 113, 133, 0.55);
 }
 
+.panel-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  background: rgba(15, 23, 42, 0.55);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  transition: all 150ms ease;
+  flex-shrink: 0;
+}
+
+.panel-expand-btn:hover,
+.panel-expand-btn.is-expanded {
+  background: rgba(14, 165, 233, 0.25);
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.7);
+}
+
+/* Expanded card spans full row width + lifts cramped inner scroll max-heights */
+.layout-panel-expanded {
+  grid-column: 1 / -1 !important;
+}
+
+.layout-panel-expanded #approvalQueue,
+.layout-panel-expanded #policyList,
+.layout-panel-expanded #inventoryAndCustomers,
+.layout-panel-expanded #insightsList,
+.layout-panel-expanded #commercialShopsList,
+.layout-panel-expanded #commercialPoliciesList,
+.layout-panel-expanded #commercialAuditList,
+.layout-panel-expanded #toolLog,
+.layout-panel-expanded #agentActionFeed,
+.layout-panel-expanded .overflow-y-auto {
+  max-height: 74vh !important;
+}
+
+.layout-panel-expanded .h-\[195px\] {
+  height: 46vh !important;
+  min-height: 280px;
+}
+
+/* Auto-stretch Manager HITL & Live Ledger taller when bottom row is hidden (Clean View) */
+.ops-middle-tall #approvalQueue,
+.ops-middle-tall [data-panel-id="ops-ledger"] .overflow-y-auto {
+  max-height: 54vh !important;
+}
+
+html.light-mode .panel-expand-btn {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: #7dd3fc !important;
+}
+html.light-mode .panel-expand-btn:hover,
+html.light-mode .panel-expand-btn.is-expanded {
+  background: #bae6fd !important;
+  color: #0c4a6e !important;
+  border-color: #0284c7 !important;
+}
+
 .panel-hide-btn-float {
   position: absolute;
   top: 8px;

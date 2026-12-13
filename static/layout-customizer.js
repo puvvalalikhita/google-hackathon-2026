@@ -3,6 +3,7 @@
 
 (function () {
   const STORAGE_KEY = "deliverex_hidden_panels_v1";
+  const EXPANDED_KEY = "deliverex_expanded_panels_v1";
   const SIDEBAR_KEY = "deliverex_sidebar_hidden_v1";
 
   const TAB_META = {
@@ -34,6 +35,7 @@
   };
 
   let hiddenPanels = new Set();
+  let expandedPanels = new Set();
   let sidebarHidden = false;
   const openDrawers = new Set();
 
@@ -41,6 +43,8 @@
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
       if (Array.isArray(saved)) hiddenPanels = new Set(saved);
+      const savedExp = JSON.parse(localStorage.getItem(EXPANDED_KEY) || "[]");
+      if (Array.isArray(savedExp)) expandedPanels = new Set(savedExp);
       sidebarHidden = localStorage.getItem(SIDEBAR_KEY) === "1";
     } catch {}
   }
@@ -48,6 +52,7 @@
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(hiddenPanels)));
+      localStorage.setItem(EXPANDED_KEY, JSON.stringify(Array.from(expandedPanels)));
       localStorage.setItem(SIDEBAR_KEY, sidebarHidden ? "1" : "0");
     } catch {}
   }
@@ -71,6 +76,13 @@
 
   function togglePanel(panelId) {
     setPanelHidden(panelId, !hiddenPanels.has(panelId));
+  }
+
+  function toggleExpandPanel(panelId) {
+    if (expandedPanels.has(panelId)) expandedPanels.delete(panelId);
+    else expandedPanels.add(panelId);
+    saveState();
+    applyAllLayouts();
   }
 
   function toggleSidebarHidden(forceVal) {
@@ -133,6 +145,24 @@
 
       const id = panel.dataset.panelId;
       const label = panel.dataset.panelLabel || "Panel";
+
+      // Expand / Compact button (skip KPI strip & top banners where expand is unnecessary)
+      const allowExpand = id !== "ops-kpi-strip" && id !== "ops-handset";
+      let expBtn = null;
+      if (allowExpand) {
+        expBtn = document.createElement("button");
+        expBtn.type = "button";
+        expBtn.className = "panel-expand-btn";
+        expBtn.dataset.expandFor = id;
+        expBtn.title = `Expand ${label}`;
+        expBtn.setAttribute("aria-label", `Expand ${label}`);
+        expBtn.innerHTML = `<span aria-hidden="true">⤢</span><span>Expand</span>`;
+        expBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleExpandPanel(id);
+        });
+      }
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "panel-hide-btn";
@@ -144,7 +174,7 @@
         setPanelHidden(id, true);
       });
 
-      // Prefer placing Hide neatly inline inside the panel's top header row (zero badge overlap)
+      // Prefer placing Expand + Hide neatly inline inside the panel's top header row (zero badge overlap)
       const firstEl = panel.firstElementChild;
       const hasHeaderFlex =
         firstEl &&
@@ -163,15 +193,21 @@
         if (lastChild && lastChild !== firstEl.firstElementChild && lastChild.tagName === "DIV" && lastChild.classList.contains("flex")) {
           lastChild.classList.remove("shrink-0");
           lastChild.classList.add("flex-wrap", "justify-end", "max-w-full");
+          if (expBtn) lastChild.appendChild(expBtn);
           lastChild.appendChild(btn);
         } else if (lastChild && lastChild !== firstEl.firstElementChild) {
           const wrap = document.createElement("div");
           wrap.className = "flex flex-wrap items-center justify-end gap-1.5 max-w-full";
           firstEl.replaceChild(wrap, lastChild);
           wrap.appendChild(lastChild);
+          if (expBtn) wrap.appendChild(expBtn);
           wrap.appendChild(btn);
         } else {
-          firstEl.appendChild(btn);
+          const wrap = document.createElement("div");
+          wrap.className = "flex flex-wrap items-center justify-end gap-1.5 max-w-full";
+          if (expBtn) wrap.appendChild(expBtn);
+          wrap.appendChild(btn);
+          firstEl.appendChild(wrap);
         }
       } else {
         btn.classList.add("panel-hide-btn-float");
@@ -329,6 +365,9 @@
     const botRow = document.getElementById("opsBottomRow");
     const botCount = (isPanelVisible("ops-sops") ? 1 : 0) + (isPanelVisible("ops-stock") ? 1 : 0);
     setDynamicGridCols(botRow, botCount, 2);
+    if (midRow) {
+      midRow.classList.toggle("ops-middle-tall", botCount === 0);
+    }
 
     // Right Stage wrapper
     const rightStage = document.getElementById("opsRightStage");
@@ -431,8 +470,19 @@
 
   function applyAllLayouts() {
     document.querySelectorAll("[data-panel-id]").forEach((el) => {
-      const isHid = hiddenPanels.has(el.dataset.panelId);
+      const pid = el.dataset.panelId;
+      const isHid = hiddenPanels.has(pid);
+      const isExp = expandedPanels.has(pid);
       el.classList.toggle("layout-panel-hidden", isHid);
+      el.classList.toggle("layout-panel-expanded", isExp && !isHid);
+      const expBtn = el.querySelector(`.panel-expand-btn[data-expand-for="${pid}"]`);
+      if (expBtn) {
+        expBtn.classList.toggle("is-expanded", isExp);
+        expBtn.title = isExp ? `Compact ${el.dataset.panelLabel || "Panel"}` : `Expand ${el.dataset.panelLabel || "Panel"}`;
+        expBtn.innerHTML = isExp
+          ? `<span aria-hidden="true">⤡</span><span>Compact</span>`
+          : `<span aria-hidden="true">⤢</span><span>Expand</span>`;
+      }
     });
 
     applySidebarState();
@@ -460,6 +510,7 @@
     hidePanel: (id) => setPanelHidden(id, true),
     showPanel: (id) => setPanelHidden(id, false),
     togglePanel,
+    toggleExpand: toggleExpandPanel,
     toggleDrawer: togglePreviewDrawer,
     cleanFocus: applyCleanFocus,
     previewAll: previewAllInTab,
