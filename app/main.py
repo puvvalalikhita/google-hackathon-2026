@@ -268,7 +268,7 @@ async def api_map_embed(
 <style>
   html, body, #map {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #e8eef5; font-family: -apple-system, Roboto, sans-serif; }}
   .shop-badge {{
-    position: fixed; top: 8px; left: 8px; right: 56px; z-index: 1000;
+    position: fixed; top: 8px; left: 52px; right: 10px; z-index: 1000;
     background: rgba(255,255,255,0.95); color: #0f172a; border-radius: 10px;
     padding: 6px 10px; font-size: 12px; font-weight: 700;
     box-shadow: 0 2px 8px rgba(15,23,42,0.18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

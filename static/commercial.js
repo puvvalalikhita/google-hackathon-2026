@@ -301,9 +301,23 @@ async function refreshCommercialHub() {
       renderEditablePolicies(tRes.policies || []);
       renderTenantUsers(tRes.users || []);
     }
-    if (eodRes) renderEodReconciliation(eodRes);
+    if (eodRes) {
+      renderEodReconciliation(eodRes);
+    } else {
+      const tbody = document.getElementById("eodDriverTableBody");
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center"><button type="button" onclick="openOwnerPinModal(() => refreshCommercialHub())" class="btn-tactile px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-200 border border-amber-400/45 text-xs font-bold">🔐 Unlock with Owner PIN (4242) to view EOD Cash Reconciliation</button></td></tr>`;
+      }
+    }
     if (usgRes) renderUsageSummary(usgRes);
-    if (audRes) renderCommercialAuditLogs(audRes);
+    if (audRes) {
+      renderCommercialAuditLogs(audRes);
+    } else {
+      const audEl = document.getElementById("commercialAuditList");
+      if (audEl) {
+        audEl.innerHTML = `<div class="py-3 text-center"><button type="button" onclick="openOwnerPinModal(() => refreshCommercialHub())" class="btn-tactile px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-200 border border-amber-400/45 text-xs font-bold">🔐 Unlock with Owner PIN (4242) to inspect SHA-256 Audit Trail</button></div>`;
+      }
+    }
     populateUpiCustomerDropdown();
   } catch {}
 }

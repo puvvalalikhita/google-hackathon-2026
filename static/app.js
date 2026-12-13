@@ -105,6 +105,9 @@ function applyWebDarkMode(light) {
 
 function toggleWebDarkMode() {
   applyWebDarkMode(!isWebLightMode);
+  if (cachedErpState && typeof renderHybridCharts === "function") {
+    renderHybridCharts(cachedErpState);
+  }
 }
 
 function getThemePalette() {
@@ -413,6 +416,7 @@ function switchMainView(view) {
 
   if (view === "roles") updateRoleStatusDashboard();
   if (view === "commercial" && typeof refreshCommercialHub === "function") refreshCommercialHub();
+  try { window.scrollTo({ top: 0, behavior: "instant" }); } catch { window.scrollTo(0, 0); }
 }
 
 function switchDriverTab(tab) {
@@ -1655,13 +1659,13 @@ function updateOwnerAuthUi() {
   const ownerShort = getActiveOwnerLabel().split(" ")[0] || "Owner";
   if (ownerSessionState.token_valid) {
     btn.textContent = `🔓 ${ownerShort} Verified`;
-    btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/45";
+    btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 bg-emerald-500/20 text-emerald-200 border border-emerald-400/45";
   } else if (!ownerSessionState.auth_enforced) {
     btn.textContent = "🔓 Dev Mode";
-    btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-200 border border-cyan-400/45";
+    btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 bg-cyan-500/20 text-cyan-200 border border-cyan-400/45";
   } else {
     btn.textContent = `🔒 Unlock ${ownerShort}`;
-    btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/25 text-amber-200 border border-amber-400/55 animate-pulse";
+    btn.className = "btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 bg-amber-500/25 text-amber-200 border border-amber-400/55 animate-pulse";
   }
 }
 
@@ -2864,23 +2868,24 @@ function renderPieChart(canvasId, legendId, state) {
   });
   chartHitRegions[canvasId] = { type: "pie", cx, cy, rInner, rOuter, items: pieHits };
 
+  const isLight = document.documentElement.classList.contains("light-mode");
   const pct = customers.length ? Math.round((settled / customers.length) * 100) : 0;
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "800 18px Inter, sans-serif";
+  ctx.fillStyle = isLight ? "#0f172a" : "#ffffff";
+  ctx.font = "800 17px Inter, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(`${pct}%`, cx, cy - 6);
-  ctx.fillStyle = "#94a3b8";
+  ctx.fillStyle = isLight ? "#475569" : "#94a3b8";
   ctx.font = "600 9px Inter, sans-serif";
-  ctx.fillText("SETTLED", cx, cy + 12);
+  ctx.fillText("SETTLED", cx, cy + 11);
 
   legendEl.innerHTML = slices
     .map(
       (s) => `
-      <div class="flex items-center justify-between gap-2">
-        <span class="flex items-center gap-1.5 text-slate-200 truncate">
-          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${s.color}"></span>
-          <span>${s.label}</span>
+      <div class="flex items-center justify-between gap-1.5 min-w-0">
+        <span class="flex items-center gap-1.5 text-slate-200 min-w-0 text-[10px] leading-tight">
+          <span class="w-2 h-2 rounded-full shrink-0" style="background:${s.color}"></span>
+          <span class="truncate">${s.label}</span>
         </span>
         <span class="mono font-bold text-white">${s.value}</span>
       </div>`

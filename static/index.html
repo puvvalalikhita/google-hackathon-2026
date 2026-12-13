@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20261213_12" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261213_13" />
 </head>
 <body class="min-h-screen flex flex-col lg:flex-row relative selection:bg-amber-400/30 selection:text-amber-100">
 
@@ -741,9 +741,9 @@
                   <h3 id="ownerHitlTitle" class="text-xs font-extrabold uppercase tracking-wider text-amber-300">👩‍💼 Owner &bull; Manager HITL</h3>
                   <p class="text-[11px] text-slate-300">1-Tap Approval &amp; Live Call Takeover</p>
                 </div>
-                <div class="flex items-center gap-1.5">
-                  <button id="ownerAuthBtn" type="button" onclick="openOwnerPinModal()" class="btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/45">🔒 Unlock</button>
-                  <span id="pendingApprovalCount" class="mono text-xs font-bold px-2.5 py-0.5 rounded-full bg-white/10 text-slate-200 border border-white/15">0 Pending</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button id="ownerAuthBtn" type="button" onclick="openOwnerPinModal()" class="btn-tactile mono text-[10px] font-bold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0 bg-amber-500/20 text-amber-200 border border-amber-400/45">🔒 Unlock</button>
+                  <span id="pendingApprovalCount" class="mono text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-white/10 text-slate-200 border border-white/15">0 Pending</span>
                 </div>
               </div>
               <div id="approvalQueue" class="space-y-2.5 max-h-[245px] overflow-y-auto pr-1"></div>
@@ -753,10 +753,10 @@
             <div class="glass-4d rounded-2xl p-4">
               <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <h3 class="text-xs font-extrabold uppercase tracking-wider text-white">Live Tally / SAP Ledger</h3>
-                <div class="flex items-center gap-1.5">
-                  <button type="button" onclick="downloadFileWithAuth('/api/ledger/export/ledger.pdf','RajuBhai_Ledger_Statement.pdf')" class="btn-tactile mono text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-500/25 text-indigo-200 border border-indigo-400/45" title="Download Clean Account Ledger Statement PDF">📄 Ledger PDF</button>
-                  <button type="button" onclick="exportLedgerCsv()" class="btn-tactile mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-slate-200 border border-white/20" title="Export Excel CSV">📊 CSV</button>
-                  <span id="storageModePill" class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 font-semibold">Auto-Synced</span>
+                <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                  <button type="button" onclick="downloadFileWithAuth('/api/ledger/export/ledger.pdf','RajuBhai_Ledger_Statement.pdf')" class="btn-tactile mono text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-indigo-500/25 text-indigo-200 border border-indigo-400/45" title="Download Clean Account Ledger Statement PDF">📄 Ledger PDF</button>
+                  <button type="button" onclick="exportLedgerCsv()" class="btn-tactile mono text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-white/10 text-slate-200 border border-white/20" title="Export Excel CSV">📊 CSV</button>
+                  <span id="storageModePill" class="text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 font-semibold">Auto-Synced</span>
                 </div>
               </div>
 
@@ -857,9 +857,9 @@
             <h3 class="text-xs font-black uppercase tracking-wider text-cyan-300">Route &amp; Settlement Pie Chart</h3>
             <span class="text-[10px] text-slate-400">Hover slices</span>
           </div>
-          <div class="flex items-center gap-4">
-            <canvas id="opsPieChart" width="145" height="145" class="shrink-0 cursor-pointer"></canvas>
-            <div id="opsPieLegend" class="flex-1 space-y-1.5 text-[11px]"></div>
+          <div class="flex items-center gap-2.5">
+            <canvas id="opsPieChart" width="120" height="120" class="shrink-0 cursor-pointer"></canvas>
+            <div id="opsPieLegend" class="flex-1 min-w-0 space-y-1.5 text-[10px]"></div>
           </div>
         </div>
 
@@ -1264,9 +1264,9 @@
       <div class="lg:col-span-5 space-y-4">
         <div class="glass-4d rounded-3xl p-5 space-y-3">
           <h3 class="text-sm font-extrabold text-white">Instant UPI Collection Link &amp; Reconciliation</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select id="upiCustomerSelect" class="sm:col-span-2 glass-well rounded-xl px-2.5 py-2 text-xs text-cyan-200"></select>
-            <input id="upiAmountInput" type="number" placeholder="Amount ₹ (auto)" class="glass-well rounded-xl px-2.5 py-2 text-xs text-white placeholder-slate-400" />
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-2">
+            <select id="upiCustomerSelect" class="sm:col-span-3 glass-well rounded-xl px-2.5 py-2 text-xs text-cyan-200"></select>
+            <input id="upiAmountInput" type="number" placeholder="₹ Amount (auto)" class="sm:col-span-2 glass-well rounded-xl px-2.5 py-2 text-xs text-white placeholder-slate-400" />
           </div>
           <button type="button" onclick="generateUpiPaymentLink()" class="btn-tactile w-full py-2 rounded-xl text-xs font-extrabold bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950">📲 Generate UPI Payment Link</button>
           <div id="upiLinkResultBox" class="hidden rounded-2xl p-3 bg-white/5 border border-emerald-400/30"></div>
@@ -1295,7 +1295,7 @@
             <h3 id="shopFormTitle" class="text-sm font-extrabold text-white">Add New Delivery Shop (Syncs to AI &amp; Maps)</h3>
             <p class="text-[11px] text-slate-300">Appears instantly in Raju Bhai AI, Google Maps &amp; Worker's Delivery Shop dropdown.</p>
           </div>
-          <button type="button" onclick="resetWebShopForm()" class="btn-tactile px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white/10 text-cyan-200 border border-white/15">+ New</button>
+          <button type="button" onclick="resetWebShopForm()" class="btn-tactile px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0 bg-white/10 text-cyan-200 border border-white/15">+ New</button>
         </div>
 
         <form onsubmit="saveShopFromWebForm(event)" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1501,8 +1501,8 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20261129_11"></script>
-  <script src="/static/commercial.js?v=20261129_11"></script>
-  <script src="/static/web-parity.js?v=20261129_11"></script>
+  <script src="/static/app.js?v=20261213_13"></script>
+  <script src="/static/commercial.js?v=20261213_13"></script>
+  <script src="/static/web-parity.js?v=20261213_13"></script>
 </body>
 </html>
