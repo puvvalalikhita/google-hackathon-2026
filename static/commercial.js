@@ -213,11 +213,13 @@ function applyWorkspaceRole(role) {
     driverCol.classList.toggle("xl:col-span-5", !isDriverOnly);
     driverCol.classList.toggle("xl:sticky", !isDriverOnly);
     driverCol.classList.toggle("xl:top-4", !isDriverOnly);
-    driverCol.classList.toggle("xl:max-h-[calc(100vh-2rem)]", !isDriverOnly);
-    driverCol.classList.toggle("xl:overflow-y-auto", !isDriverOnly);
     driverCol.classList.toggle("max-w-2xl", isDriverOnly);
     driverCol.classList.toggle("mx-auto", isDriverOnly);
     driverCol.classList.toggle("w-full", isDriverOnly);
+    const chassis = document.getElementById("driverHandsetChassis");
+    if (chassis) {
+      chassis.classList.toggle("xl:max-h-[calc(100vh-2rem)]", !isDriverOnly);
+    }
   }
   const driverShopsCard = document.getElementById("driverRouteShopsCard");
   if (driverShopsCard) driverShopsCard.classList.toggle("hidden", !isDriverOnly);

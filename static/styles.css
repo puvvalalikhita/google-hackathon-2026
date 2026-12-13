@@ -634,21 +634,43 @@ input[type="range"].glass-slider::-webkit-slider-thumb {
   cursor: pointer;
 }
 
-/* Crisp Slim Glass Scrollbars */
+/* Proper Visible Side & Bottom Scrollbars (Dark + Light Mode) */
+.handset-chassis {
+  transform: none !important;
+  transform-style: flat !important;
+}
+
+.handset-scroll-body {
+  overflow-y: scroll !important;
+  overflow-x: scroll !important;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: auto;
+  scrollbar-color: rgba(148, 163, 184, 0.72) rgba(15, 23, 42, 0.45);
+}
+
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: rgba(2, 6, 16, 0.35);
+  background: rgba(2, 6, 16, 0.42);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.55);
   border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.85);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: rgba(2, 6, 16, 0.35);
 }
 
 /* --- CONNECTED AGENT FLOW WIRES --- */
@@ -1117,4 +1139,22 @@ html.light-mode .wa-bubble-incoming {
   background: #ffffff !important;
   color: #111b21 !important;
   border-color: #e2e8f0 !important;
+}
+html.light-mode .handset-scroll-body {
+  scrollbar-color: #94a3b8 #e2e8f0 !important;
+}
+html.light-mode ::-webkit-scrollbar-track {
+  background: #e2e8f0 !important;
+  border-radius: 999px;
+}
+html.light-mode ::-webkit-scrollbar-thumb {
+  background: #94a3b8 !important;
+  border-radius: 999px;
+  border: 2px solid #e2e8f0;
+}
+html.light-mode ::-webkit-scrollbar-thumb:hover {
+  background: #475569 !important;
+}
+html.light-mode ::-webkit-scrollbar-corner {
+  background: #e2e8f0 !important;
 }
