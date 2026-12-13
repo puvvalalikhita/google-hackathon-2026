@@ -155,12 +155,18 @@
 
       if (hasHeaderFlex) {
         btn.classList.add("panel-hide-btn-inline");
+        firstEl.classList.add("flex-wrap", "gap-y-1.5");
+        if (firstEl.firstElementChild) {
+          firstEl.firstElementChild.classList.add("min-w-0");
+        }
         const lastChild = firstEl.lastElementChild;
         if (lastChild && lastChild !== firstEl.firstElementChild && lastChild.tagName === "DIV" && lastChild.classList.contains("flex")) {
+          lastChild.classList.remove("shrink-0");
+          lastChild.classList.add("flex-wrap", "justify-end", "max-w-full");
           lastChild.appendChild(btn);
         } else if (lastChild && lastChild !== firstEl.firstElementChild) {
           const wrap = document.createElement("div");
-          wrap.className = "flex items-center gap-1.5 shrink-0";
+          wrap.className = "flex flex-wrap items-center justify-end gap-1.5 max-w-full";
           firstEl.replaceChild(wrap, lastChild);
           wrap.appendChild(lastChild);
           wrap.appendChild(btn);
