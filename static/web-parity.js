@@ -104,6 +104,52 @@ function callWorkerShop() {
   if (shop?.phone) window.location.href = `tel:${shop.phone}`;
 }
 
+function selectDriverShop(shopName) {
+  const sel = document.getElementById("activeStoreSelect");
+  if (sel && shopName) {
+    sel.value = shopName;
+    updateWorkerShopMap();
+    document.getElementById("workerShopMapFrame")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+function renderDriverRouteShopsList() {
+  const listEl = document.getElementById("driverRouteShopsList");
+  const countEl = document.getElementById("driverRouteShopsCount");
+  if (!listEl) return;
+  const customers = cachedErpState?.customers || [];
+  const unitLbl = latestTenantSettings?.unit_label || "bags";
+  const activeName = (document.getElementById("activeStoreSelect")?.value || "").toLowerCase();
+  if (countEl) countEl.textContent = `${customers.length} shop${customers.length === 1 ? "" : "s"}`;
+  if (!customers.length) {
+    listEl.innerHTML = `<div class="text-xs text-slate-400">Loading delivery shops...</div>`;
+    return;
+  }
+  listEl.innerHTML = customers
+    .map((c) => {
+      const isSel = (c.name || "").toLowerCase() === activeName;
+      const due = Number(c.balance_due || 0);
+      return `<div class="rounded-xl p-2.5 border ${isSel ? "bg-emerald-500/15 border-emerald-400/50" : "bg-white/5 border-white/10"} space-y-1.5">
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-white truncate">${escapeHtml(c.name)}</div>
+            <div class="text-[10px] text-slate-300 truncate">📍 ${escapeHtml(c.location || "Market")} • ${escapeHtml(c.route || "Route-1")}</div>
+          </div>
+          <span class="mono text-[11px] font-bold shrink-0 ${due > 0 ? "text-amber-300" : "text-emerald-300"}">${due > 0 ? `₹${due.toLocaleString("en-IN")}` : "SETTLED"}</span>
+        </div>
+        <div class="flex items-center justify-between gap-1.5 text-[10px] text-slate-300">
+          <span>${c.expected_bags || 0} ${escapeHtml(unitLbl)} • ${escapeHtml(c.pending_invoice_id || "")}</span>
+          ${c.phone ? `<a href="tel:${escapeHtml(c.phone)}" class="text-emerald-300 font-bold hover:underline">📞 ${escapeHtml(c.phone)}</a>` : ""}
+        </div>
+        <div class="flex items-center gap-1.5 pt-0.5">
+          <button type="button" onclick="selectDriverShop('${escapeHtml(c.name).replace(/'/g, "\\'")}')" class="flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold ${isSel ? "bg-emerald-500 text-slate-950" : "bg-white/10 text-white border border-white/15"}">${isSel ? "✓ Selected on Map" : "📍 Select Shop"}</button>
+          <button type="button" onclick="openWorkerShopInMaps(cachedErpState.customers.find(x=>x.customer_id==='${escapeHtml(c.customer_id)}'))" class="py-1.5 px-2.5 rounded-lg text-[10px] font-bold bg-indigo-500/25 text-indigo-200 border border-indigo-400/40">🧭 Navigate</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
 // --- 2. PRIYA'S BUSINESS USE CASE PRESETS ---
 function applyBusinessPreset(key) {
   const p = WEB_BUSINESS_PRESETS[key];
@@ -822,12 +868,13 @@ window.addEventListener("DOMContentLoaded", () => {
     showGlassToast?.("✅ Business Profile Synced", `${data.tenant.owner_name || "Owner"} • ${data.tenant.company_name} synced live to AI!`, "emerald");
   };
 
-  // Hook renderErpState so Worker Map + Priya Shop Cards always stay synced
+  // Hook renderErpState so Worker Map + Driver Shops List + Owner Shop Cards always stay synced
   const _origRenderErp = window.renderErpState;
   window.renderErpState = function (state) {
     if (_origRenderErp) _origRenderErp(state);
     populateUpiCustomerDropdown?.();
     updateWorkerShopMap();
+    renderDriverRouteShopsList();
     renderOwnerShopCards();
   };
 
@@ -906,7 +953,10 @@ window.addEventListener("DOMContentLoaded", () => {
     feed.scrollTop = feed.scrollHeight;
   };
 
-  document.getElementById("activeStoreSelect")?.addEventListener("change", updateWorkerShopMap);
+  document.getElementById("activeStoreSelect")?.addEventListener("change", () => {
+    updateWorkerShopMap();
+    renderDriverRouteShopsList();
+  });
   document.getElementById("shopFormMapsUrl")?.addEventListener("change", () => {
     const val = (document.getElementById("shopFormMapsUrl")?.value || "").trim();
     if (val) findShopLocationOnMap(val);

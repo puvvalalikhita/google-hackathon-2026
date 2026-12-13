@@ -209,11 +209,20 @@ function applyWorkspaceRole(role) {
     Array.from(mainGrid.children).forEach((col) => {
       col.style.display = isDriverOnly && col !== driverCol ? "none" : "";
     });
-    driverCol.classList.toggle("lg:col-span-12", isDriverOnly);
-    driverCol.classList.toggle("max-w-xl", isDriverOnly);
+    driverCol.classList.toggle("xl:col-span-12", isDriverOnly);
+    driverCol.classList.toggle("xl:col-span-5", !isDriverOnly);
+    driverCol.classList.toggle("xl:sticky", !isDriverOnly);
+    driverCol.classList.toggle("xl:top-4", !isDriverOnly);
+    driverCol.classList.toggle("xl:max-h-[calc(100vh-2rem)]", !isDriverOnly);
+    driverCol.classList.toggle("xl:overflow-y-auto", !isDriverOnly);
+    driverCol.classList.toggle("max-w-2xl", isDriverOnly);
     driverCol.classList.toggle("mx-auto", isDriverOnly);
     driverCol.classList.toggle("w-full", isDriverOnly);
   }
+  const driverShopsCard = document.getElementById("driverRouteShopsCard");
+  if (driverShopsCard) driverShopsCard.classList.toggle("hidden", !isDriverOnly);
+  if (typeof renderDriverRouteShopsList === "function") renderDriverRouteShopsList();
+  if (typeof updateWorkerShopMap === "function") updateWorkerShopMap();
 
   ["viewCommercialBtn", "viewRolesBtn", "viewInsightsBtn"].forEach((id) => {
     const btn = document.getElementById(id);
